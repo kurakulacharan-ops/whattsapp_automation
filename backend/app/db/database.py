@@ -832,14 +832,19 @@ async def list_attendance(
                 doc["attendance_date"] = normalize_date_str(doc.get("received_at_utc"))
             all_records.append(doc)
 
-        override_keys = [
-            {"employee_id": doc["employee_id"], "attendance_date": doc["attendance_date"]}
-            for doc in all_records
-            if doc.get("employee_id") and doc.get("attendance_date")
-        ]
         overrides_by_key = {}
-        if override_keys:
-            async for override in db.attendance_overrides.find({"$or": override_keys}):
+        employee_ids = sorted({
+            doc["employee_id"] for doc in all_records if doc.get("employee_id")
+        })
+        attendance_dates = sorted({
+            doc["attendance_date"] for doc in all_records if doc.get("attendance_date")
+        })
+        if employee_ids and attendance_dates:
+            # Keep SQL Server parameters bounded for month-sized attendance lists.
+            async for override in db.attendance_overrides.find({
+                "employee_id": {"$in": employee_ids},
+                "attendance_date": {"$in": attendance_dates},
+            }):
                 overrides_by_key[(override["employee_id"], override["attendance_date"])] = override
 
         override_status_codes = {

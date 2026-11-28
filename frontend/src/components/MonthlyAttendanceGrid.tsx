@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { getAttendanceGrid, overrideAttendanceCell } from '../api/attendance';
+import { getAttendanceGrid, overrideAttendanceCell, saveCoordinatorAttendance } from '../api/attendance';
 import { listCoordinators } from '../api/coordinators';
 import type { AttendanceGridRow, AttendanceRole, Coordinator } from '../types';
 
 const ROLE_OPTIONS: { label: string; value: AttendanceRole | '' }[] = [
   { label: 'All groups', value: '' },
+  { label: 'Project Co-ordinators (PC)', value: 'PC' },
   { label: 'Field Supervisors (FS)', value: 'FS' },
   { label: 'Local Supervisors (LS)', value: 'LS' },
   { label: 'Local Supervisor Scanning (LSS)', value: 'LSS' },
 ];
 const ATTENDANCE_CODES = ['P', 'L', 'A', 'AL', 'HD', 'WO', 'H', 'F', 'M', 'N/A'];
+const COORDINATOR_ATTENDANCE_CODES = ['P', 'A', 'WO', 'H'];
 const CODE_LABELS: Record<string, string> = {
   P: 'Present',
   L: 'Late',
@@ -91,12 +93,21 @@ export function MonthlyAttendanceGrid({ onClose, canManage }: { onClose: () => v
     setSaving(true);
     setError(null);
     try {
-      await overrideAttendanceCell({
-        employee_id: editing.row.employee_id,
-        date: editing.date,
-        attendance_code: code,
-        reason: reason.trim() || undefined,
-      });
+      if (editing.row.role === 'PC') {
+        await saveCoordinatorAttendance({
+          pc_id: editing.row.employee_id,
+          date: editing.date,
+          attendance_code: code as 'P' | 'A' | 'WO' | 'H',
+          reason: reason.trim() || undefined,
+        });
+      } else {
+        await overrideAttendanceCell({
+          employee_id: editing.row.employee_id,
+          date: editing.date,
+          attendance_code: code,
+          reason: reason.trim() || undefined,
+        });
+      }
       setRows((current) => current.map((row) => row.employee_id === editing.row.employee_id
         ? { ...row, attendance: { ...row.attendance, [editing.date]: code } }
         : row));
@@ -268,7 +279,7 @@ export function MonthlyAttendanceGrid({ onClose, canManage }: { onClose: () => v
             <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>Attendance code</label>
             <select value={code} onChange={(event) => setCode(event.target.value)} className="w-full px-3 py-2 rounded-md text-sm border mb-3"
               style={{ background: 'var(--color-surface-sunken)', borderColor: 'var(--color-border)', color: 'var(--color-ink)' }}>
-              {ATTENDANCE_CODES.map((value) => <option key={value} value={value}>{value} — {CODE_LABELS[value]}</option>)}
+              {(editing.row.role === 'PC' ? COORDINATOR_ATTENDANCE_CODES : ATTENDANCE_CODES).map((value) => <option key={value} value={value}>{value} — {CODE_LABELS[value]}</option>)}
             </select>
             <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>Reason for change (optional)</label>
             <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3}
