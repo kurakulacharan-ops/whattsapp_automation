@@ -716,6 +716,7 @@ async def get_attendance(
     search: str | None = None,
     area: str | None = None,
     attendance_status: str | None = None,
+    inactive_only: bool = False,
     include_coordinator_attendance: bool = False,
     role: Literal["PC", "FS", "LS", "LSS"] | None = None,
     page: int = 1,
@@ -745,6 +746,7 @@ async def get_attendance(
         employee_id=employee_id, pc_id=pc_id, verdict=verdict,
         date_from=date_from, date_to=date_to, search=search, area=area,
         attendance_status=attendance_status,
+        inactive_only=inactive_only,
         include_coordinator_attendance=(
             (include_coordinator_attendance or role == "PC")
             and admin.role in {"super_admin", "manual_team"}

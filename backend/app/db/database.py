@@ -717,6 +717,7 @@ async def list_attendance(
     search: str | None = None,
     area: str | None = None,
     attendance_status: str | None = None,
+    inactive_only: bool = False,
     include_coordinator_attendance: bool = False,
     role: str | None = None,
     page: int = 1,
@@ -795,6 +796,16 @@ async def list_attendance(
         employee_ids = [pc_id]
         employee_ids.extend(e.employee_id for e in await list_employees_by_pc(pc_id))
         query["employee_id"] = {"$in": employee_ids}
+
+    if inactive_only:
+        inactive_people, _ = await list_employees(is_active=False, page=1, page_size=100_000)
+        inactive_ids = {person.employee_id for person in inactive_people}
+        current_ids = query.get("employee_id")
+        if isinstance(current_ids, dict) and "$in" in current_ids:
+            inactive_ids.intersection_update(current_ids["$in"])
+        elif isinstance(current_ids, str):
+            inactive_ids.intersection_update({current_ids})
+        query["employee_id"] = {"$in": sorted(inactive_ids)}
 
     if area:
         query["area"] = area
