@@ -90,6 +90,7 @@ export function AttendancePage() {
   const [error, setError] = useState<string | null>(null);
 
   const [verdict, setVerdict] = useState<Verdict | ''>('');
+  const [inactiveOnly, setInactiveOnly] = useState(false);
   const [pcId, setPcId] = useState('');
   const [roleFilter, setRoleFilter] = useState<AttendancePersonRole | ''>('');
   const [datePreset, setDatePreset] = useState<DatePreset>('today');
@@ -122,6 +123,7 @@ export function AttendancePage() {
     try {
       const data = await listAttendance({
         verdict: verdict || undefined,
+        inactive_only: inactiveOnly || undefined,
         pc_id: pcId || undefined,
         role: roleFilter || undefined,
         date_from: dateFrom || undefined,
@@ -140,13 +142,13 @@ export function AttendancePage() {
     } finally {
       setLoading(false);
     }
-  }, [verdict, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, page, pageSize]);
+  }, [verdict, inactiveOnly, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, page, pageSize]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const statsKey = [verdict, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, statsTick].join('|');
+  const statsKey = [verdict, inactiveOnly, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, statsTick].join('|');
   const statsLoading = statsLoadedFor !== statsKey;
 
   // Read-only analytics: the same filters as the table, but one wide page
@@ -156,6 +158,7 @@ export function AttendancePage() {
     const key = statsKey;
     listAttendance({
       verdict: verdict || undefined,
+      inactive_only: inactiveOnly || undefined,
       pc_id: pcId || undefined,
       role: roleFilter || undefined,
       date_from: dateFrom || undefined,
@@ -171,7 +174,7 @@ export function AttendancePage() {
       .catch(() => { if (active) { setStatsRecords([]); setStatsTotal(0); } })
       .finally(() => { if (active) setStatsLoadedFor(key); });
     return () => { active = false; };
-  }, [verdict, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, statsTick, statsKey]);
+  }, [verdict, inactiveOnly, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, canManage, statsTick, statsKey]);
 
   const stats = useMemo(() => {
     const t = tally(statsRecords.map(attendanceMarker));
@@ -202,7 +205,7 @@ export function AttendancePage() {
   // result set would just show an empty page.
   useEffect(() => {
     setPage(1);
-  }, [verdict, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, pageSize]);
+  }, [verdict, inactiveOnly, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, pageSize]);
 
   useEffect(() => {
     listCoordinators().then((r) => setCoordinators(r.coordinators)).catch(() => {});
@@ -377,10 +380,21 @@ export function AttendancePage() {
       {/* ---------- Filters ---------- */}
       <div className="card mb-4 flex flex-wrap items-center gap-2 p-3">
         {VERDICT_FILTERS.map((f) => (
-          <button key={f.label} onClick={() => setVerdict(f.value)} aria-pressed={verdict === f.value} className="chip">
+          <button key={f.label} onClick={() => { setVerdict(f.value); setInactiveOnly(false); }} aria-pressed={verdict === f.value && !inactiveOnly} className="chip">
             {f.label}
           </button>
         ))}
+        <button onClick={() => {
+          const enabled = !inactiveOnly;
+          setInactiveOnly(enabled);
+          setVerdict('');
+          if (enabled) {
+            setDatePreset('month');
+            const [from, to] = rangeForPreset('month', todayInKolkata());
+            setDateFrom(from);
+            setDateTo(to);
+          }
+        }} aria-pressed={inactiveOnly} className="chip">Inactive participants</button>
         <span className="mx-1 hidden h-6 w-px sm:block" style={{ background: 'var(--color-border)' }} />
 
         <select aria-label="Date range preset" value={datePreset} onChange={(event) => selectDatePreset(event.target.value as DatePreset)} className="field">

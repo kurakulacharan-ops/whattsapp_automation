@@ -9,6 +9,7 @@ export interface AttendanceListParams {
   area?: string;
   role?: AttendancePersonRole;
   attendance_status?: 'present' | 'late' | 'absent' | 'flagged';
+  inactive_only?: boolean;
   include_coordinator_attendance?: boolean;
   date_from?: string; // YYYY-MM-DD
   date_to?: string;

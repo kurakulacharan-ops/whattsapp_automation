@@ -609,14 +609,47 @@ async def get_attendance_grid(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    if role == "PC":
+        if admin.role not in {"super_admin", "manual_team"}:
+            raise HTTPException(status_code=403, detail="Project co-ordinator attendance is restricted to administrators and manual team")
+    calendar_data = await get_attendance_calendar_data(date_from, date_to)
+    calendar_codes = calendar_codes_for_days(days, calendar_data)
+    if role == "PC":
+        coordinators, _ = await list_coordinators(pc_id=pc_id, page_size=100_000)
+        submissions = await get_coordinator_attendance_grouped(
+            [person.pc_id for person in coordinators], date_from, date_to
+        )
+        rows = []
+        for person in coordinators:
+            attendance = {}
+            for day in days:
+                record = submissions.get(person.pc_id, {}).get(day)
+                if record is not None:
+                    attendance[day] = (
+                        calendar_codes.get(day)
+                        if record.get("defaulted") and calendar_codes.get(day)
+                        else record.get("attendance_code", "—")
+                    )
+                else:
+                    attendance[day] = calendar_codes.get(day, "—")
+            rows.append({
+                "employee_id": person.pc_id,
+                "name": person.name,
+                "role": "PC",
+                "pc_id": None,
+                "parent_employee_id": None,
+                "area": None,
+                "designation": None,
+                "is_active": person.is_active,
+                "attendance": attendance,
+            })
+        return {"month": month, "year": year, "days": days, "rows": rows}
+
     people, _ = await list_attendance_people(
         pc_id=pc_id, role=role, page=1, page_size=100_000
     )
     person_ids = [person.employee_id for person in people]
     submissions = await get_submissions_grouped(person_ids, date_from, date_to)
-    calendar_data = await get_attendance_calendar_data(date_from, date_to)
-    calendar_codes = calendar_codes_for_days(days, calendar_data)
-
     rows = []
     for person in people:
         grid = compute_employee_grid(
@@ -683,6 +716,7 @@ async def get_attendance(
     search: str | None = None,
     area: str | None = None,
     attendance_status: str | None = None,
+    inactive_only: bool = False,
     include_coordinator_attendance: bool = False,
     role: Literal["PC", "FS", "LS", "LSS"] | None = None,
     page: int = 1,
@@ -712,6 +746,7 @@ async def get_attendance(
         employee_id=employee_id, pc_id=pc_id, verdict=verdict,
         date_from=date_from, date_to=date_to, search=search, area=area,
         attendance_status=attendance_status,
+        inactive_only=inactive_only,
         include_coordinator_attendance=(
             (include_coordinator_attendance or role == "PC")
             and admin.role in {"super_admin", "manual_team"}

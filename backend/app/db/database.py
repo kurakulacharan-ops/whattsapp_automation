@@ -717,6 +717,7 @@ async def list_attendance(
     search: str | None = None,
     area: str | None = None,
     attendance_status: str | None = None,
+    inactive_only: bool = False,
     include_coordinator_attendance: bool = False,
     role: str | None = None,
     page: int = 1,
@@ -796,6 +797,16 @@ async def list_attendance(
         employee_ids.extend(e.employee_id for e in await list_employees_by_pc(pc_id))
         query["employee_id"] = {"$in": employee_ids}
 
+    if inactive_only:
+        inactive_people, _ = await list_employees(is_active=False, page=1, page_size=100_000)
+        inactive_ids = {person.employee_id for person in inactive_people}
+        current_ids = query.get("employee_id")
+        if isinstance(current_ids, dict) and "$in" in current_ids:
+            inactive_ids.intersection_update(current_ids["$in"])
+        elif isinstance(current_ids, str):
+            inactive_ids.intersection_update({current_ids})
+        query["employee_id"] = {"$in": sorted(inactive_ids)}
+
     if area:
         query["area"] = area
 
@@ -832,14 +843,19 @@ async def list_attendance(
                 doc["attendance_date"] = normalize_date_str(doc.get("received_at_utc"))
             all_records.append(doc)
 
-        override_keys = [
-            {"employee_id": doc["employee_id"], "attendance_date": doc["attendance_date"]}
-            for doc in all_records
-            if doc.get("employee_id") and doc.get("attendance_date")
-        ]
         overrides_by_key = {}
-        if override_keys:
-            async for override in db.attendance_overrides.find({"$or": override_keys}):
+        employee_ids = sorted({
+            doc["employee_id"] for doc in all_records if doc.get("employee_id")
+        })
+        attendance_dates = sorted({
+            doc["attendance_date"] for doc in all_records if doc.get("attendance_date")
+        })
+        if employee_ids and attendance_dates:
+            # Keep SQL Server parameters bounded for month-sized attendance lists.
+            async for override in db.attendance_overrides.find({
+                "employee_id": {"$in": employee_ids},
+                "attendance_date": {"$in": attendance_dates},
+            }):
                 overrides_by_key[(override["employee_id"], override["attendance_date"])] = override
 
         override_status_codes = {
