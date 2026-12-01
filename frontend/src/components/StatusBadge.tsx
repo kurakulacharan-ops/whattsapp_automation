@@ -5,9 +5,11 @@ import type { AttendanceRecord, ReviewStatus, ShiftStatus, Verdict } from '../ty
 // below as non-exhaustive (see the `never` fallthrough) instead of silently
 // rendering nothing.
 function badge(label: string, fg: string, bg: string) {
+  // "transparent" backgrounds are used for neutral/empty states: render as plain text.
+  const plain = bg === 'transparent';
   return (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
+      className={plain ? 'text-xs font-medium whitespace-nowrap' : 'pill'}
       style={{ color: fg, background: bg }}
     >
       {label}
@@ -79,10 +81,10 @@ export function FaceMatchStatus({ record }: { record: AttendanceRecord }) {
   }
   // Neutral styling until backend confirms the identity_verdict enum — once
   // we know the values, split this into a proper switch like the others above.
-  return badge(record.identity_verdict, 'var(--color-ink-muted)', 'var(--color-surface-raised)');
+  return badge(record.identity_verdict, 'var(--color-ink-muted)', 'var(--color-inactive-bg)');
 }
 
-export function ShiftStatusBadge({ status, skipped }: { status: ShiftStatus | undefined; skipped?: boolean }) {
+export function ShiftStatusBadge({ status, skipped, noCheckIn }: { status: ShiftStatus | undefined; skipped?: boolean; noCheckIn?: boolean }) {
   // Backend appears to only set shift_status for the exceptional cases
   // (late, before/after window, unparseable) and leaves it null/undefined
   // for a normal on-time submission — so anything not explicitly one of the
@@ -92,15 +94,18 @@ export function ShiftStatusBadge({ status, skipped }: { status: ShiftStatus | un
   if (skipped) {
     return badge('Skipped (manual entry)', 'var(--color-ink-faint)', 'transparent');
   }
+  if (noCheckIn) {
+    return badge('No check-in', 'var(--color-ink-faint)', 'transparent');
+  }
   switch (status) {
     case 'late':
       return badge('Late', 'var(--color-late)', 'var(--color-late-bg)');
     case 'after_grace':
       return badge('After grace', 'var(--color-absent)', 'var(--color-absent-bg)');
     case 'before_window':
-      return badge('Before shift', 'var(--color-ink-muted)', 'var(--color-surface-raised)');
+      return badge('Before shift', 'var(--color-ink-muted)', 'var(--color-inactive-bg)');
     case 'after_window':
-      return badge('After shift', 'var(--color-ink-muted)', 'var(--color-surface-raised)');
+      return badge('After shift', 'var(--color-ink-muted)', 'var(--color-inactive-bg)');
     case 'unparseable':
       return badge('Unparseable', 'var(--color-absent)', 'var(--color-absent-bg)');
     default:

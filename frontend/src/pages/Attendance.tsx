@@ -131,7 +131,7 @@ export function AttendancePage() {
         search: search || undefined,
         area: area || undefined,
         attendance_status: (attendanceStatus || undefined) as 'present' | 'late' | 'absent' | 'flagged' | undefined,
-        include_coordinator_attendance: canManage && (includeCoordinatorAttendance || roleFilter === 'PC'),
+        include_coordinator_attendance: canManage && (includeCoordinatorAttendance || roleFilter === 'PC' || roleFilter === 'TRAINEE'),
         page,
         page_size: pageSize,
       });
@@ -166,7 +166,7 @@ export function AttendancePage() {
       search: search || undefined,
       area: area || undefined,
       attendance_status: (attendanceStatus || undefined) as 'present' | 'late' | 'absent' | 'flagged' | undefined,
-      include_coordinator_attendance: canManage && (includeCoordinatorAttendance || roleFilter === 'PC'),
+      include_coordinator_attendance: canManage && (includeCoordinatorAttendance || roleFilter === 'PC' || roleFilter === 'TRAINEE'),
       page: 1,
       page_size: 500,
     })
@@ -208,7 +208,7 @@ export function AttendancePage() {
   }, [verdict, inactiveOnly, pcId, roleFilter, dateFrom, dateTo, search, area, attendanceStatus, includeCoordinatorAttendance, pageSize]);
 
   useEffect(() => {
-    listCoordinators().then((r) => setCoordinators(r.coordinators)).catch(() => {});
+    listCoordinators({ role: 'PC' }).then((r) => setCoordinators(r.coordinators)).catch(() => {});
     // Attendance records only carry employee_id, not a name — join against
     // the full employee list once so the table can show names instead of
     // raw IDs. page_size is generous since there's no "get everything"
@@ -384,17 +384,21 @@ export function AttendancePage() {
             {f.label}
           </button>
         ))}
-        <button onClick={() => {
-          const enabled = !inactiveOnly;
-          setInactiveOnly(enabled);
-          setVerdict('');
-          if (enabled) {
-            setDatePreset('month');
-            const [from, to] = rangeForPreset('month', todayInKolkata());
-            setDateFrom(from);
-            setDateTo(to);
-          }
-        }} aria-pressed={inactiveOnly} className="chip">Inactive participants</button>
+        <button
+          onClick={() => {
+            const enabled = !inactiveOnly;
+            setInactiveOnly(enabled);
+            setVerdict('');
+            if (enabled) {
+              setDatePreset('month');
+              const [from, to] = rangeForPreset('month', todayInKolkata());
+              setDateFrom(from);
+              setDateTo(to);
+            }
+          }}
+          aria-pressed={inactiveOnly}
+          className="chip"
+        >Inactive participants</button>
         <span className="mx-1 hidden h-6 w-px sm:block" style={{ background: 'var(--color-border)' }} />
 
         <select aria-label="Date range preset" value={datePreset} onChange={(event) => selectDatePreset(event.target.value as DatePreset)} className="field">
@@ -426,7 +430,7 @@ export function AttendancePage() {
           onChange={(event) => {
             const role = event.target.value as AttendancePersonRole | '';
             setRoleFilter(role);
-            if (role === 'PC') setIncludeCoordinatorAttendance(true);
+            if (role === 'PC' || role === 'TRAINEE') setIncludeCoordinatorAttendance(true);
           }}
           className="field"
         >
@@ -435,6 +439,7 @@ export function AttendancePage() {
           <option value="FS">Field supervisor (FS)</option>
           <option value="LS">Local supervisor (LS)</option>
           <option value="LSS">Local supervisor scanning (LSS)</option>
+          <option value="TRAINEE">Trainee</option>
         </select>
         <select aria-label="Status" value={attendanceStatus} onChange={(e) => setAttendanceStatus(e.target.value)} className="field">
           <option value="">All statuses</option>
@@ -451,7 +456,7 @@ export function AttendancePage() {
               checked={includeCoordinatorAttendance}
               onChange={(event) => {
                 setIncludeCoordinatorAttendance(event.target.checked);
-                if (!event.target.checked && roleFilter === 'PC') setRoleFilter('');
+                if (!event.target.checked && (roleFilter === 'PC' || roleFilter === 'TRAINEE')) setRoleFilter('');
               }}
             />
             Include project coordinators
@@ -499,14 +504,14 @@ export function AttendancePage() {
                           {initials(nameOf(r))}
                         </span>
                         <div className="min-w-0">
-                          <div className="truncate font-bold" style={{ color: 'var(--color-ink)' }}>{nameOf(r)}</div>
+                          <div className="truncate font-bold" style={{ color: 'var(--color-ink)' }}>{r.person_role === 'TRAINEE' ? `${nameOf(r)} (Trainee)` : nameOf(r)}</div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-xs" style={{ color: 'var(--color-ink-faint)' }}>{r.employee_id}</span>
                             {r.entry_type === 'manual' && (
                               <span className="pill !py-0 !text-[10px]" style={{ background: 'var(--color-inactive-bg)', color: 'var(--color-inactive)' }} title={`Manually logged by ${r.created_by ?? 'admin'}: ${r.reason ?? ''}`}>Manual</span>
                             )}
                             {r.entry_type === 'coordinator_manual' && (
-                              <span className="pill !py-0 !text-[10px]" style={{ background: 'var(--color-accent-bg)', color: 'var(--color-accent)' }}>Project coordinator</span>
+                              <span className="pill !py-0 !text-[10px]" style={{ background: 'var(--color-accent-bg)', color: 'var(--color-accent)' }}>{r.person_role === 'TRAINEE' ? 'Trainee' : 'Project coordinator'}</span>
                             )}
                           </div>
                         </div>
@@ -519,7 +524,7 @@ export function AttendancePage() {
                     <td><DateTimeCell value={r.check_in_at_ist} /></td>
                     <td>
                       <span className="code-chip" style={{ background: meta.bg, color: meta.fg }} title={meta.label}>{marker}</span>
-                      {canManage && (r.status_change_reason || r.resolution_reason || r.reason) && (
+                      {canManage && (r.status_change_reason || r.resolution_reason) && (
                         <details className="mt-1 text-sm">
                           <summary className="cursor-pointer select-none font-semibold" style={{ color: 'var(--color-accent)' }}>
                             View remark
@@ -528,7 +533,7 @@ export function AttendancePage() {
                             className="mt-1 max-w-56 whitespace-pre-wrap break-words rounded-lg border p-2 text-sm leading-relaxed"
                             style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-sunken)', color: 'var(--color-ink-muted)' }}
                           >
-                            {r.status_change_reason || r.resolution_reason || r.reason}
+                            {r.status_change_reason || r.resolution_reason}
                           </p>
                         </details>
                       )}
@@ -536,7 +541,11 @@ export function AttendancePage() {
                     <td>
                       {r.entry_type === 'coordinator_manual'
                         ? <span className="text-xs" style={{ color: 'var(--color-ink-faint)' }}>Not applicable</span>
-                        : <ShiftStatusBadge status={r.shift_status} skipped={r.entry_type === 'manual'} />}
+                        : <ShiftStatusBadge
+                            status={r.shift_status}
+                            skipped={r.entry_type === 'manual'}
+                            noCheckIn={r.entry_type === 'system' && r.attendance_status === 'absent'}
+                          />}
                     </td>
                     <td style={{ color: 'var(--color-ink-muted)' }}>
                       {r.entry_type === 'coordinator_manual' ? 'Not applicable' : r.geofence_display ?? (r.geofence_passed === true ? 'Within range' : r.geofence_passed === false ? 'Outside range' : 'Not verified')}

@@ -88,17 +88,6 @@ def marker_for_submission(sub: dict | None) -> str:
     return "A"
 
 
-def is_employee_included(
-    is_active: bool,
-    deactivated_at: str | None,
-    date_from: str,
-) -> bool:
-    """Exclude employees deactivated before the report period began."""
-    if is_active or not deactivated_at:
-        return True
-    return deactivated_at[:10] >= date_from
-
-
 def _today_local() -> str:
     """Use India local date for attendance reporting."""
     try:
@@ -114,13 +103,11 @@ def compute_employee_grid(
     days: list[str],
     today: str | None = None,
     calendar_codes: dict[str, str] | None = None,
-) -> dict[str, str] | None:
+    default_present_from: str | None = None,
+) -> dict[str, str]:
     """Return one non-empty attendance marker for every date in the range."""
     if not days:
         return {}
-
-    if not is_employee_included(is_active, deactivated_at, days[0]):
-        return None
 
     if today is None:
         today = _today_local()
@@ -135,6 +122,16 @@ def compute_employee_grid(
 
         submission = submissions_by_date.get(day)
 
+        if (
+            submission is not None
+            and submission.get("entry_type") == "system"
+            and default_present_from
+            and default_present_from[:10] <= day <= today
+        ):
+            # Trainees have default attendance like PCs; synthetic absent rows
+            # from the image attendance worker must not turn that default into A.
+            submission = None
+
         if submission is not None:
             calendar_code = calendar_codes.get(day)
             # A scheduled non-working day replaces only the synthetic system
@@ -145,6 +142,8 @@ def compute_employee_grid(
                 grid[day] = marker_for_submission(submission)
         elif day in calendar_codes:
             grid[day] = calendar_codes[day]
+        elif default_present_from and default_present_from[:10] <= day <= today:
+            grid[day] = "P"
         elif day < today:
             grid[day] = "A"
         else:

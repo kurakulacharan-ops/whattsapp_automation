@@ -71,12 +71,11 @@ export function EnrollFaceModal({ employee, onClose }: { employee: Employee; onC
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
-        className="w-full max-w-md rounded-lg border p-6 shadow-xl"
-        style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}
+        className="modal w-full max-w-md p-6"
       >
-        <h2 className="text-base font-medium mb-1" style={{ color: 'var(--color-ink)' }}>
+        <h2 className="text-lg font-extrabold mb-1" style={{ color: 'var(--color-ink)' }}>
           Enroll face — {employee.name}
         </h2>
         <p className="text-sm mb-4" style={{ color: 'var(--color-ink-muted)' }}>
@@ -106,8 +105,7 @@ export function EnrollFaceModal({ employee, onClose }: { employee: Employee; onC
             <div className="flex justify-end">
               <button
                 onClick={onClose}
-                className="px-3 py-1.5 rounded-md text-sm font-medium"
-                style={{ background: 'var(--color-accent)', color: 'white' }}
+                className="btn btn-primary"
               >
                 Done
               </button>
@@ -188,14 +186,13 @@ export function EnrollFaceModal({ employee, onClose }: { employee: Employee; onC
             )}
 
             <div className="flex gap-2 justify-end">
-              <button onClick={onClose} className="px-3 py-1.5 rounded-md text-sm" style={{ color: 'var(--color-ink-muted)' }}>
+              <button onClick={onClose} className="btn btn-ghost">
                 Cancel
               </button>
               <button
                 onClick={handleSubmit}
                 disabled={files.length === 0 || submitting}
-                className="px-3 py-1.5 rounded-md text-sm font-medium disabled:opacity-50"
-                style={{ background: 'var(--color-accent)', color: 'white' }}
+                className="btn btn-primary"
               >
                 {submitting ? 'Uploading…' : 'Enroll'}
               </button>

@@ -151,6 +151,7 @@ def build_coordinator_details_workbook(
             serial,
             _value(pc_id),
             _value(coordinator.get("name")),
+            "Trainee" if coordinator.get("role") == "TRAINEE" else "Project Co-ordinator",
             _value(coordinator.get("phone_number")),
             status,
             ", ".join(areas) or "—",
@@ -185,7 +186,7 @@ def build_export_workbook(
         {
             "employee_id": pc["pc_id"],
             "name": pc.get("name"),
-            "role": "PC",
+            "role": pc.get("role", "PC"),
         }
         for pc in coordinators
     ] + employees
@@ -208,7 +209,7 @@ def build_export_workbook(
         "Total Attendance Participants",
         len(employees),
     ])
-    summary.append(["Total Project Coordinators", len(coordinators)])
+    summary.append(["Total Project Co-ordinators and Trainees", len(coordinators)])
     summary.append([])
 
     summary.append(["Code", "Meaning"])
@@ -243,7 +244,7 @@ def build_export_workbook(
         "S.No",
         "Coordinator ID",
         "Name",
-        "Mobile Number",
+        "Type",
         "Status",
         "Attendance Participants",
         "Areas",
@@ -268,7 +269,7 @@ def build_export_workbook(
             serial,
             pc_id,
             _value(coordinator.get("name")),
-            _value(coordinator.get("phone_number")),
+            "Trainee" if coordinator.get("role") == "TRAINEE" else "Project Co-ordinator",
             "Active" if coordinator.get("is_active", True) else "Inactive",
             len(people_for_pc),
             ", ".join(areas) or "—",
@@ -279,14 +280,14 @@ def build_export_workbook(
     coordinator_sheet.column_dimensions["A"].width = 8
     coordinator_sheet.column_dimensions["B"].width = 18
     coordinator_sheet.column_dimensions["C"].width = 28
-    coordinator_sheet.column_dimensions["D"].width = 18
+    coordinator_sheet.column_dimensions["D"].width = 24
     coordinator_sheet.column_dimensions["E"].width = 14
     coordinator_sheet.column_dimensions["F"].width = 26
     coordinator_sheet.column_dimensions["G"].width = 40
 
     # --- Department and coordinator attendance worksheets ---
     roles = ([
-        ("PC", "Project Coordinator Attendance"),
+        ("COORDINATOR_GROUP", "PCs and Trainees"),
     ] if include_coordinator_attendance else []) + [
         ("FS", "Field Supervisors"),
         ("LS", "Local supervisors"),
@@ -297,8 +298,8 @@ def build_export_workbook(
         ws_pc = wb.create_sheet(sheet_title)
         # Editable daily codes; totals recalculate automatically in Excel.
         headers = (
-            ["S.No", "Coordinator ID", "Name", "Mobile Number", "Status"]
-            if role == "PC" else
+            ["S.No", "ID", "Name", "Designation", "Status"]
+            if role == "COORDINATOR_GROUP" else
             ["S.No", "ID", "Location", "Name", "Mobile Number", "Reports To", "Position"]
         ) + days + ["Present", "Absent", "HD", "WO", "Holidays", "Late", "AL"]
         ws_pc.append(headers)
@@ -309,7 +310,11 @@ def build_export_workbook(
         ws_pc.add_data_validation(validation)
         role_people = [
             person for person in people
-            if person.get("role", "FS") == role
+            if (
+                person.get("role", "FS") in {"PC", "TRAINEE"}
+                if role == "COORDINATOR_GROUP"
+                else person.get("role", "FS") == role
+            )
             and grids.get(str(person.get("employee_id", ""))) is not None
         ]
         for serial, emp in enumerate(
@@ -319,12 +324,12 @@ def build_export_workbook(
             emp_id = str(emp.get("employee_id", ""))
             grid = grids.get(emp_id) or {}
             markers = [_value(grid.get(day), NO_RESULT) for day in days]
-            if role == "PC":
+            if role == "COORDINATOR_GROUP":
                 ws_pc.append([
                     serial,
                     _value(emp.get("employee_id")),
                     _value(emp.get("name")),
-                    _value(emp.get("phone_number")),
+                    "Trainee" if emp.get("role") == "TRAINEE" else "Project Co-ordinator",
                     "Active" if emp.get("is_active", True) else "Inactive",
                 ] + markers)
             else:
@@ -337,6 +342,7 @@ def build_export_workbook(
                     "FS": "Field Supervisor",
                     "LS": "Local Supervisor",
                     "LSS": "Local Supervisor Scanning",
+                    "TRAINEE": "Trainee",
                 }[role]
                 ws_pc.append([
                     serial,
@@ -348,7 +354,7 @@ def build_export_workbook(
                     position,
                 ] + markers)
             r = ws_pc.max_row
-            first = (6 if role == "PC" else 8)
+            first = (6 if role == "COORDINATOR_GROUP" else 8)
             last = first + len(days) - 1
             range_ref = f"{get_column_letter(first)}{r}:{get_column_letter(last)}{r}"
             formulas = [
@@ -365,14 +371,14 @@ def build_export_workbook(
                 cell.alignment = Alignment(horizontal="center")
                 validation.add(cell)
         _style_sheet(ws_pc)
-        first_day_column = 6 if role == "PC" else 8
+        first_day_column = 6 if role == "COORDINATOR_GROUP" else 8
         ws_pc.freeze_panes = f"{get_column_letter(first_day_column)}2"
         ws_pc.auto_filter.ref = ws_pc.dimensions
         ws_pc.column_dimensions["A"].width = 8
         ws_pc.column_dimensions["B"].width = 14
-        if role == "PC":
+        if role == "COORDINATOR_GROUP":
             ws_pc.column_dimensions["C"].width = 28
-            ws_pc.column_dimensions["D"].width = 18
+            ws_pc.column_dimensions["D"].width = 26
             ws_pc.column_dimensions["E"].width = 14
         else:
             ws_pc.column_dimensions["C"].width = 24

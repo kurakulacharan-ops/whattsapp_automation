@@ -11,6 +11,7 @@ export type CoordinatorAttendanceSettings = {
 
 export interface CoordinatorListParams {
   pc_id?: string;
+  role?: "PC" | "TRAINEE";
   is_active?: boolean;
   page?: number;
   page_size?: number;
@@ -27,7 +28,7 @@ export async function listCoordinators(params?: CoordinatorListParams) {
 }
 
 export async function createCoordinator(
-  payload: { name: string; phone_number?: string } & CoordinatorAttendanceSettings
+  payload: { name: string; phone_number?: string; role?: "PC" | "TRAINEE" } & CoordinatorAttendanceSettings
 ) {
   const { data } = await apiClient.post<Coordinator>('/coordinators', payload);
   return data;
@@ -44,4 +45,9 @@ export async function updateCoordinator(
 
 export async function deleteCoordinator(pc_id: string) {
   await apiClient.delete(`/coordinators/${pc_id}`);
+}
+
+export async function moveTraineeToCoordinator(employee_id: string) {
+  const { data } = await apiClient.post<Coordinator>(`/coordinators/from-trainee/${employee_id}`);
+  return data;
 }

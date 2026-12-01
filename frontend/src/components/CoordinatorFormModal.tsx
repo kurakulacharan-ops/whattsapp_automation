@@ -19,6 +19,7 @@ export function CoordinatorFormModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(coordinator?.name ?? '');
+  const [role, setRole] = useState<'PC' | 'TRAINEE'>(coordinator?.role ?? 'PC');
   const [phoneDigits, setPhoneDigits] = useState((coordinator?.phone_number ?? '').replace(/^91/, '').slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export function CoordinatorFormModal({
       const payload = {
         name,
         phone_number: `91${phoneDigits}`,
+        role,
       };
       if (coordinator) {
         await updateCoordinator(coordinator.pc_id, payload);
@@ -52,16 +54,23 @@ export function CoordinatorFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
-        className="w-full max-w-2xl rounded-lg border p-6 max-h-[90vh] overflow-y-auto shadow-xl"
-        style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}
+        className="modal w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="text-base font-medium mb-4" style={{ color: 'var(--color-ink)' }}>
-          {coordinator ? `Edit ${coordinator.pc_id}` : 'New project co-ordinator'}
+        <h2 className="text-lg font-extrabold mb-4" style={{ color: 'var(--color-ink)' }}>
+          {coordinator ? `Edit ${coordinator.pc_id}` : 'Add project co-ordinator or trainee'}
         </h2>
 
-        <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+        {!coordinator && <>
+          <label className="field-label">Person type *</label>
+          <select value={role} onChange={(event) => setRole(event.target.value as 'PC' | 'TRAINEE')} className="w-full mb-4 px-3 py-2 rounded-md text-sm border" style={inputStyle}>
+            <option value="PC">Project Co-ordinator</option>
+            <option value="TRAINEE">Trainee</option>
+          </select>
+        </>}
+
+        <label className="field-label">
           Name *
         </label>
         <input
@@ -72,7 +81,7 @@ export function CoordinatorFormModal({
           style={inputStyle}
         />
 
-        <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+        <label className="field-label">
           Phone *
         </label>
         <div
@@ -95,7 +104,7 @@ export function CoordinatorFormModal({
           />
         </div>
         <p className="text-xs mt-1" style={{ color: 'var(--color-ink-faint)' }}>
-          Project coordinators manage teams and do not submit attendance.
+          {role === 'TRAINEE' ? 'Standalone trainee: no reporting co-ordinator and no participants under them. Attendance is managed with Project Co-ordinator attendance.' : 'Project coordinators manage teams and do not submit attendance.'}
         </p>
         {phoneDigits.length > 0 && !phoneValid && (
           <p className="text-xs mt-1" style={{ color: 'var(--color-absent)' }}>
@@ -110,14 +119,13 @@ export function CoordinatorFormModal({
         )}
 
         <div className="flex gap-2 justify-end">
-          <button onClick={onClose} className="px-3 py-1.5 rounded-md text-sm" style={{ color: 'var(--color-ink-muted)' }}>
+          <button onClick={onClose} className="btn btn-ghost">
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={!name.trim() || !phoneValid || saving}
-            className="px-3 py-1.5 rounded-md text-sm font-medium disabled:opacity-50"
-            style={{ background: 'var(--color-accent)', color: 'white' }}
+            className="btn btn-primary"
           >
             {saving ? 'Saving…' : coordinator ? 'Save changes' : 'Create'}
           </button>
