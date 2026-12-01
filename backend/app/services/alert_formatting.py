@@ -8,6 +8,7 @@ import re
 _STATIC_LABELS = {
     "unregistered_phone_number": "Unregistered phone number — no roster match",
     "photo_timestamp_missing": "Could not read the photo date/time",
+    "photo_timestamp_after_received": "Photo capture time is later than WhatsApp received time; check the photo clock or message timestamp",
     "overlay_extraction_incomplete": "Could not read location/time from photo overlay",
     "photo_gps_missing": "Photo has no GPS location metadata; check the employee's device location setting",
     "face_too_small": "Face occupies too little of the photo; ask the employee to move closer and keep the face centered",
@@ -90,6 +91,7 @@ def flag_reason_from_issues(issues: list[str]) -> str | None:
         if issue.startswith((
             "date_mismatch",
             "exif_date_mismatch",
+            "photo_timestamp_after_received",
             "possible_date_edit_near_duplicate",
         )):
             return "DATE"

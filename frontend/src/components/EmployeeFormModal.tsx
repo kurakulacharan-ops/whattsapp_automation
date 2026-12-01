@@ -113,12 +113,11 @@ export function EmployeeFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
-        className="w-full max-w-lg rounded-lg border p-6 max-h-[85vh] overflow-y-auto shadow-xl"
-        style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}
+        className="modal w-full max-w-lg p-6 max-h-[85vh] overflow-y-auto"
       >
-        <h2 className="text-base font-medium mb-4" style={{ color: 'var(--color-ink)' }}>
+        <h2 className="text-lg font-extrabold mb-4" style={{ color: 'var(--color-ink)' }}>
           {employee ? `Edit ${employee.employee_id}` : 'New attendance participant'}
         </h2>
 
@@ -275,14 +274,13 @@ export function EmployeeFormModal({
         )}
 
         <div className="flex gap-2 justify-end">
-          <button onClick={onClose} className="px-3 py-1.5 rounded-md text-sm" style={{ color: 'var(--color-ink-muted)' }}>
+          <button onClick={onClose} className="btn btn-ghost">
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={saving || !form.name.trim() || !phoneValid || !hierarchyValid || !Number.isFinite(form.geofence_radius_km) || (form.geofence_radius_km ?? 0) <= 0}
-            className="px-3 py-1.5 rounded-md text-sm font-medium disabled:opacity-50"
-            style={{ background: 'var(--color-accent)', color: 'white' }}
+            className="btn btn-primary"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -295,7 +293,7 @@ export function EmployeeFormModal({
 function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
   return (
     <div>
-      <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+      <label className="field-label">
         {label}
         {required && ' *'}
       </label>

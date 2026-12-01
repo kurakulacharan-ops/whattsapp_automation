@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export function LoginPage() {
@@ -42,7 +43,7 @@ export function LoginPage() {
 
   return (
     <div
-      className="min-h-screen relative"
+      className="relative min-h-screen"
       style={{
         backgroundColor: "var(--color-surface)",
         backgroundImage: "url(/brand/login-bg.png)",
@@ -51,123 +52,81 @@ export function LoginPage() {
         backgroundRepeat: "no-repeat",
       }}
     >
-      {/* Positioned at the horizontal rule-of-thirds line (2/3 across),
-          vertically centered — not dead-center on the page. */}
-      <form
-        onSubmit={handleSubmit}
-        className="absolute w-full max-w-sm rounded-xl border p-8 shadow-lg"
-        style={{
-          top: "50%",
-          left: "66.66%",
-          transform: "translate(-50%, -50%)",
-          borderColor: "var(--color-border)",
-          background: "var(--color-surface-raised)",
-        }}
-      >
-        <div className="flex justify-center mb-6">
-          <img
-            src="/brand/bigv-logo-tight.png"
-            alt="bigV telecom"
-            className="h-24 w-auto"
-          />
-        </div>
-
-        <h1
-          className="text-lg font-semibold text-center mb-1"
-          style={{ color: "var(--color-ink)" }}
-        >
-          Attendance Admin
-        </h1>
-        <p
-          className="text-sm text-center mb-6"
-          style={{ color: "var(--color-ink-muted)" }}
-        >
-          Sign in to review field attendance.
-        </p>
-
-        <label
-          className="block text-xs mb-1"
-          style={{ color: "var(--color-ink-muted)" }}
-        >
-          Username
-        </label>
-        <input
-          autoFocus
-          required
-          minLength={3}
-          maxLength={50}
-          pattern="[A-Za-z0-9_.-]+"
-          autoComplete="username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          className="w-full mb-4 px-3 py-2 rounded-md text-sm border outline-none focus:ring-2"
+      {/* Sits on the artwork's right-hand third on wide screens, centered on small ones. */}
+      <div className="flex min-h-screen items-center justify-center px-4 py-10 lg:justify-end lg:pr-[12vw]">
+        <form
+          onSubmit={handleSubmit}
+          className="w-full max-w-[26rem] rounded-3xl border p-9"
           style={{
-            background: "var(--color-surface-sunken)",
-            borderColor: "var(--color-border)",
-            color: "var(--color-ink)",
+            borderColor: "rgb(255 255 255 / .9)",
+            background: "rgb(255 255 255 / .92)",
+            backdropFilter: "blur(14px)",
+            boxShadow: "0 30px 70px -20px rgb(12 31 63 / .35), 0 2px 6px rgb(12 31 63 / .06)",
           }}
-        />
-
-        <label
-          className="block text-xs mb-1"
-          style={{ color: "var(--color-ink-muted)" }}
         >
-          Password
-        </label>
-        <div className="relative mb-4">
-          <input
-            type={showPassword ? "text" : "password"}
-            required
-            minLength={8}
-            maxLength={72}
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3 py-2 pr-16 rounded-md text-sm border outline-none focus:ring-2"
-            style={{
-              background: "var(--color-surface-sunken)",
-              borderColor: "var(--color-border)",
-              color: "var(--color-ink)",
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-xs"
-            style={{ color: "var(--color-ink-muted)" }}
-          >
-            {showPassword ? "Hide" : "Show"}
-          </button>
-        </div>
+          <img src="/brand/bigv-logo-tight.png" alt="bigV telecom" className="mb-7 h-16 w-auto" />
 
-        {error && (
-          <p className="text-xs mb-4" style={{ color: "var(--color-absent)" }}>
-            {error}
+          <h1 className="text-2xl font-extrabold" style={{ color: "var(--color-ink)" }}>
+            Welcome back
+          </h1>
+          <p className="mb-7 mt-1 text-sm" style={{ color: "var(--color-ink-muted)" }}>
+            Sign in to review field attendance.
           </p>
-        )}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50"
-          style={{ background: "var(--color-accent)", color: "white" }}
-        >
-          {submitting ? "Signing in…" : "Sign in"}
-        </button>
+          <label htmlFor="login-username" className="field-label">Username</label>
+          <input
+            id="login-username"
+            autoFocus
+            required
+            minLength={3}
+            maxLength={50}
+            pattern="[A-Za-z0-9_.-]+"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            className="field mb-4 w-full !py-2.5"
+          />
 
-        <p
-          className="text-center text-[11px] mt-6"
-          style={{ color: "var(--color-ink-faint)" }}
-        >
-          Internal Operations Tool · WhatsApp Attendance Review Agent
-        </p>
-        <p
-          className="text-center text-[11px] mt-1"
-          style={{ color: "var(--color-ink-faint)" }}
-        >
-          © 2026 Big V Telecom
-        </p>
-      </form>
+          <label htmlFor="login-password" className="field-label">Password</label>
+          <div className="relative mb-5">
+            <input
+              id="login-password"
+              type={showPassword ? "text" : "password"}
+              required
+              minLength={8}
+              maxLength={72}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="field w-full !py-2.5 !pr-11"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              className="icon-btn absolute right-1.5 top-1/2 -translate-y-1/2"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+            >
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </div>
+
+          {error && (
+            <p role="alert" className="mb-4 rounded-xl px-3 py-2 text-xs font-semibold" style={{ color: "var(--color-absent)", background: "var(--color-absent-bg)" }}>
+              {error}
+            </p>
+          )}
+
+          <button type="submit" disabled={submitting} className="btn btn-primary w-full !py-2.5 !text-sm">
+            {submitting && <Loader2 size={16} className="animate-spin" />}
+            {submitting ? "Signing in…" : "Sign in"}
+          </button>
+
+          <p className="mt-7 text-center text-[11px]" style={{ color: "var(--color-ink-faint)" }}>
+            Internal Operations Tool · WhatsApp Attendance Review Agent
+            <br />© 2026 Big V Telecom
+          </p>
+        </form>
+      </div>
     </div>
   );
 }

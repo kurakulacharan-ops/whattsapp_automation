@@ -1,19 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
 import axios from 'axios';
 import { deleteCoordinator, listCoordinators, updateCoordinator } from '../api/coordinators';
-import { listEmployees } from '../api/employees';
 import { downloadCoordinatorDetails, downloadExport } from '../api/attendance';
-import type { Coordinator, Employee } from '../types';
+import type { Coordinator } from '../types';
 import { CoordinatorFormModal } from '../components/CoordinatorFormModal';
 import { Download, Pencil, Trash2, UserX, UserCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { EmptyRow, Notice, PageHeader, Pager, SkeletonRows, StatusPill, TableFooter } from '../components/ui';
 
 const PAGE_SIZE = 25;
 
 export function CoordinatorsPage() {
   const { canManage } = useAuth();
   const [coordinators, setCoordinators] = useState<Coordinator[]>([]);
-  const [areasByCoordinator, setAreasByCoordinator] = useState<Record<string, string[]>>({});
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -28,22 +27,9 @@ export function CoordinatorsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [data, participantData] = await Promise.all([
-        listCoordinators({ page, page_size: PAGE_SIZE, search: search || undefined }),
-        listEmployees({ page_size: 100000 }),
-      ]);
+      const data = await listCoordinators({ page, page_size: PAGE_SIZE, search: search || undefined });
       setCoordinators(data.coordinators);
       setTotal(data.total);
-      const areas: Record<string, Set<string>> = {};
-      participantData.employees.forEach((employee: Employee) => {
-        const area = employee.area?.trim();
-        if (employee.pc_id && area) {
-          (areas[employee.pc_id] ??= new Set()).add(area);
-        }
-      });
-      setAreasByCoordinator(Object.fromEntries(
-        Object.entries(areas).map(([pcId, values]) => [pcId, [...values].sort((a, b) => a.localeCompare(b))])
-      ));
     } catch {
       setError('Could not load coordinators.');
     } finally {
@@ -75,7 +61,7 @@ export function CoordinatorsPage() {
   }
 
   async function removeCoordinator(coordinator: Coordinator) {
-    if (!window.confirm(`Delete coordinator ${coordinator.name} (${coordinator.pc_id})? Reassign all participants linked to this coordinator first. Historical attendance entries do not block deletion.`)) {
+    if (!window.confirm(`Delete ${coordinator.role === 'TRAINEE' ? 'trainee' : 'coordinator'} ${coordinator.name} (${coordinator.pc_id})? Reassign all participants linked to this coordinator first. Historical attendance entries do not block deletion.`)) {
       return;
     }
 
@@ -103,6 +89,7 @@ export function CoordinatorsPage() {
         month: now.getMonth() + 1,
         year: now.getFullYear(),
         pc_id: coordinator.pc_id,
+        include_coordinator_attendance: true,
       });
     } catch {
       setError(`Could not export attendance for ${coordinator.name}. Please try again.`);
@@ -123,200 +110,101 @@ export function CoordinatorsPage() {
     }
   }
 
+  const colCount = canManage ? 7 : 6;
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-lg font-medium" style={{ color: 'var(--color-ink)' }}>
-          Project Co-Ordinators
-        </h1>
-        {canManage && (
-          <div className="flex gap-2">
-            <button
-              onClick={() => void exportCoordinatorDetails()}
-              disabled={exportingDetails}
-              className="px-3 py-1.5 rounded-md text-sm font-medium border disabled:opacity-50"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-accent)' }}
-            >
+      <PageHeader
+        title="Project Co-Ordinators"
+        description="Project Co-ordinators manage field teams. Trainees are standalone and have no reporting relationship. Attendance is managed in Coordinator Attendance."
+        actions={canManage && (
+          <>
+            <button onClick={() => void exportCoordinatorDetails()} disabled={exportingDetails} className="btn btn-secondary">
               {exportingDetails ? 'Exporting…' : 'Export project coordinator details'}
             </button>
-            <button
-              onClick={() => setEditing('new')}
-              className="px-3 py-1.5 rounded-md text-sm font-medium"
-              style={{ background: 'var(--color-accent)', color: 'white' }}
-            >
-              Add project co-ordinator
-            </button>
-          </div>
+            <button onClick={() => setEditing('new')} className="btn btn-primary">Add co-ordinator / trainee</button>
+          </>
         )}
-      </div>
+      />
 
-      <div className="mb-5">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name or phone…"
-          className="px-3 py-1.5 rounded-md text-sm border w-64"
-          style={{
-            background: 'var(--color-surface-raised)',
-            borderColor: 'var(--color-border)',
-            color: 'var(--color-ink)',
-          }}
-        />
+      <div className="mb-4">
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or phone…" aria-label="Search name or phone" className="field w-72" />
       </div>
 
       {canManage && editing && (
         <CoordinatorFormModal
           coordinator={editing === 'new' ? undefined : editing}
           onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            load();
-          }}
+          onSaved={() => { setEditing(null); load(); }}
         />
       )}
 
-      {error && (
-        <p role="alert" className="mb-4 text-sm" style={{ color: 'var(--color-flagged)' }}>
-          {error}
-        </p>
-      )}
+      {error && <Notice tone="warn">{error}</Notice>}
 
-      <div className="rounded-lg border overflow-hidden shadow-sm" style={{ borderColor: 'var(--color-border)' }}>
-        <table className="w-full text-sm">
-          <thead>
-            <tr style={{ background: 'var(--color-surface-sunken)' }}>
-              {['S.No', 'ID', 'Name', 'Phone', 'Status', 'Participant Areas', ...(canManage ? ['Action'] : [])].map((h) => (
-                <th
-                  key={h}
-                  className={`px-4 py-2.5 text-xs font-medium ${h === 'Action' ? 'text-right' : 'text-left'}`}
-                  style={{ color: 'var(--color-ink-faint)' }}
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {coordinators.map((c, index) => (
-              <tr key={c.pc_id} className="border-t" style={{ borderColor: 'var(--color-border-subtle)' }}>
-                <td className="px-4 py-2.5" style={{ color: 'var(--color-ink-muted)' }}>
-                  {(page - 1) * PAGE_SIZE + index + 1}
-                </td>
-                <td className="px-4 py-2.5" style={{ color: 'var(--color-ink)' }}>
-                  {c.pc_id}
-                </td>
-                <td className="px-4 py-2.5" style={{ color: 'var(--color-ink)' }}>
-                  {c.name}
-                </td>
-                <td className="px-4 py-2.5" style={{ color: 'var(--color-ink-muted)' }}>
-                  {c.phone_number ?? '—'}
-                </td>
-                <td
-                  className="px-4 py-2.5"
-                  style={{ color: c.is_active ? 'var(--color-present)' : 'var(--color-inactive)' }}
-                >
-                  {c.is_active ? 'Active' : `Inactive since ${c.deactivated_at ?? '—'}`}
-                </td>
-                <td className="px-4 py-2.5">
-                  <div className="flex flex-wrap items-center justify-end gap-1">
-                    {areasByCoordinator[c.pc_id]?.map((area) => (
-                      <a
-                        key={area}
-                        href={`/employees?pc_id=${encodeURIComponent(c.pc_id)}&area=${encodeURIComponent(area)}`}
-                        className="px-2 py-1 rounded border text-xs hover:bg-black/5"
-                        style={{ borderColor: 'var(--color-border)', color: 'var(--color-accent)' }}
-                        title={`Show ${area} participants assigned to ${c.name}`}
-                      >
-                        {area}
-                      </a>
-                    ))}
-                    {canManage && <button
-                      onClick={() => void exportCoordinatorAttendance(c)}
-                      disabled={exportingId === c.pc_id}
-                      className="p-1.5 rounded-md transition-colors hover:bg-[var(--color-accent-bg)] disabled:opacity-40"
-                      style={{ color: 'var(--color-present)' }}
-                      title="Export this coordinator's monthly participant attendance"
-                      aria-label={`Export attendance for coordinator ${c.name}`}
-                    >
-                      <Download size={16} />
-                    </button>}
-                  </div>
-                </td>
-                {canManage && <td className="px-4 py-2.5 text-right">
-                  {canManage && <button
-                    onClick={() => setEditing(c)}
-                    className="p-1.5 rounded-md transition-colors hover:bg-[var(--color-accent-bg)]"
-                    style={{ color: 'var(--color-accent)' }}
-                    title="Edit coordinator profile"
-                  >
-                    <Pencil size={16} />
-                  </button>}
-                  {canManage && <button
-                    onClick={() => toggleActive(c)}
-                    className="p-1.5 rounded-md transition-colors hover:bg-black/5"
-                    style={{ color: 'var(--color-ink-muted)' }}
-                    title={c.is_active ? 'Deactivate' : 'Reactivate'}
-                    aria-label={`${c.is_active ? 'Deactivate' : 'Reactivate'} coordinator ${c.name}`}
-                  >
-                    {c.is_active ? <UserX size={16} /> : <UserCheck size={16} />}
-                  </button>}
-                  {canManage && <button
-                    onClick={() => removeCoordinator(c)}
-                    disabled={deletingId === c.pc_id}
-                    className="p-1.5 rounded-md transition-colors hover:bg-black/5 disabled:opacity-40"
-                    style={{ color: 'var(--color-flagged)' }}
-                    title="Delete coordinator"
-                    aria-label={`Delete coordinator ${c.name}`}
-                  >
-                    <Trash2 size={16} />
-                  </button>}
-                </td>}
-              </tr>
-            ))}
-            {!loading && coordinators.length === 0 && (
+      <div className="card overflow-hidden">
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
               <tr>
-                <td colSpan={canManage ? 7 : 6} className="px-4 py-8 text-center text-sm" style={{ color: 'var(--color-ink-faint)' }}>
-                  No coordinators match these filters.
-                </td>
+                {['S.No', 'ID', 'Name', 'Type', 'Phone', 'Status', ...(canManage ? ['Action'] : [])].map((h) => (
+                  <th key={h} className={h === 'Action' ? 'text-right' : ''}>{h}</th>
+                ))}
               </tr>
-            )}
-          </tbody>
-        </table>
-        <div
-          className="px-4 py-2.5 border-t text-xs"
-          style={{ borderColor: 'var(--color-border-subtle)', color: 'var(--color-ink-muted)' }}
-        >
-          Total project co-ordinators: {total}
+            </thead>
+            <tbody>
+              {loading && coordinators.length === 0 && <SkeletonRows cols={colCount} />}
+              {coordinators.map((c, index) => (
+                <tr key={c.pc_id}>
+                  <td style={{ color: 'var(--color-ink-faint)' }}>{(page - 1) * PAGE_SIZE + index + 1}</td>
+                  <td style={{ color: 'var(--color-ink-muted)' }}>{c.pc_id}</td>
+                  <td className="font-bold" style={{ color: 'var(--color-ink)' }}>{c.name}</td>
+                  <td>{c.role === 'TRAINEE' ? <StatusPill tone="ok">Trainee</StatusPill> : <StatusPill tone="mute">Project Co-ordinator</StatusPill>}</td>
+                  <td style={{ color: 'var(--color-ink-muted)' }}>{c.phone_number ?? '—'}</td>
+                  <td>{c.is_active ? <StatusPill tone="ok">Active</StatusPill> : <StatusPill tone="mute">{`Inactive since ${c.deactivated_at ?? '—'}`}</StatusPill>}</td>
+                  {canManage && <td className="text-right">
+                    <div className="flex items-center justify-end gap-0.5">
+                      <button
+                        onClick={() => void exportCoordinatorAttendance(c)}
+                        disabled={exportingId === c.pc_id}
+                        className="icon-btn"
+                        title="Export attendance"
+                        aria-label={`Export attendance for ${c.name}`}
+                      >
+                        <Download size={16} />
+                      </button>
+                      <button onClick={() => setEditing(c)} className="icon-btn" title="Edit profile" aria-label={`Edit ${c.name}`}>
+                        <Pencil size={16} />
+                      </button>
+                      <button
+                        onClick={() => toggleActive(c)}
+                        className="icon-btn"
+                        title={c.is_active ? 'Deactivate' : 'Reactivate'}
+                        aria-label={`${c.is_active ? 'Deactivate' : 'Reactivate'} ${c.role === 'TRAINEE' ? 'trainee' : 'coordinator'} ${c.name}`}
+                      >
+                        {c.is_active ? <UserX size={16} /> : <UserCheck size={16} />}
+                      </button>
+                      <button
+                        onClick={() => removeCoordinator(c)}
+                        disabled={deletingId === c.pc_id}
+                        className="icon-btn hover:!bg-[var(--color-absent-bg)] hover:!text-[var(--color-absent)]"
+                        title="Delete person"
+                        aria-label={`Delete ${c.name}`}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </td>}
+                </tr>
+              ))}
+              {!loading && coordinators.length === 0 && (
+                <EmptyRow cols={colCount}>No coordinators match these filters.</EmptyRow>
+              )}
+            </tbody>
+          </table>
         </div>
-
-        {totalPages > 1 && (
-          <div
-            className="flex items-center justify-between px-4 py-2.5 border-t text-xs"
-            style={{ borderColor: 'var(--color-border-subtle)', color: 'var(--color-ink-muted)' }}
-          >
-            <span>
-              Page {page} of {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page <= 1}
-                className="px-2 py-1 rounded disabled:opacity-40"
-                style={{ border: '1px solid var(--color-border)' }}
-              >
-                Previous
-              </button>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages}
-                className="px-2 py-1 rounded disabled:opacity-40"
-                style={{ border: '1px solid var(--color-border)' }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
+        <TableFooter>
+          <span>Total co-ordinators and trainees: <b style={{ color: 'var(--color-ink)' }}>{total.toLocaleString('en-IN')}</b></span>
+          {totalPages > 1 && <Pager page={page} pages={totalPages} onPage={setPage} />}
+        </TableFooter>
       </div>
     </div>
   );

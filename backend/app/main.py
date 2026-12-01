@@ -49,6 +49,7 @@ from app.db.database import (
     list_employees,
     lookup_roster,
     register_coordinator,
+    move_trainee_to_coordinator,
     register_employee,
     resolve_flagged_submission,
     save_attendance_override,
@@ -376,6 +377,17 @@ async def create_coordinator(
     return coordinator
 
 
+@app.post("/coordinators/from-trainee/{employee_id}")
+async def move_existing_trainee(
+    employee_id: str, admin: AdminUser = Depends(get_current_admin)
+):
+    """Move a roster trainee into the standalone coordinator/trainee list."""
+    try:
+        return await move_trainee_to_coordinator(employee_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
 @app.patch("/coordinators/{pc_id}")
 async def patch_coordinator(
     pc_id: str, request: CoordinatorUpdateRequest, admin: AdminUser = Depends(get_current_admin)
@@ -414,6 +426,7 @@ async def get_coordinators(
     pc_id: str | None = None,
     is_active: bool | None = None,
     search: str | None = None,
+    role: Literal["PC", "TRAINEE"] | None = None,
     page: int = 1,
     page_size: int = 50,
     admin: AdminUser = Depends(get_current_user),
@@ -426,7 +439,7 @@ async def get_coordinators(
     search matches name or phone_number (case-insensitive substring).
     """
     coordinators, total = await list_coordinators(
-        pc_id=pc_id, is_active=is_active, search=search, page=page, page_size=page_size
+        pc_id=pc_id, is_active=is_active, search=search, role=role, page=page, page_size=page_size
     )
     return {
         "count": len(coordinators), "total": total, "page": page, "page_size": page_size,
@@ -609,15 +622,22 @@ async def get_attendance_grid(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    calendar_data = await get_attendance_calendar_data(date_from, date_to)
+    calendar_codes = calendar_codes_for_days(days, calendar_data)
+
     if role == "PC":
         if admin.role not in {"super_admin", "manual_team"}:
             raise HTTPException(status_code=403, detail="Project co-ordinator attendance is restricted to administrators and manual team")
-    calendar_data = await get_attendance_calendar_data(date_from, date_to)
-    calendar_codes = calendar_codes_for_days(days, calendar_data)
-    if role == "PC":
         coordinators, _ = await list_coordinators(pc_id=pc_id, page_size=100_000)
+        month_prefix = f"{year:04d}-{month:02d}-"
+        coordinators = [
+            person for person in coordinators
+            if person.is_active
+            or (person.deactivated_at and normalize_date_str(person.deactivated_at).startswith(month_prefix))
+        ]
+        coordinator_ids = [person.pc_id for person in coordinators]
         submissions = await get_coordinator_attendance_grouped(
-            [person.pc_id for person in coordinators], date_from, date_to
+            coordinator_ids, date_from, date_to
         )
         rows = []
         for person in coordinators:
@@ -635,12 +655,13 @@ async def get_attendance_grid(
             rows.append({
                 "employee_id": person.pc_id,
                 "name": person.name,
-                "role": "PC",
+                "role": person.role,
                 "pc_id": None,
                 "parent_employee_id": None,
                 "area": None,
                 "designation": None,
                 "is_active": person.is_active,
+                "deactivated_at": person.deactivated_at,
                 "attendance": attendance,
             })
         return {"month": month, "year": year, "days": days, "rows": rows}
@@ -648,8 +669,18 @@ async def get_attendance_grid(
     people, _ = await list_attendance_people(
         pc_id=pc_id, role=role, page=1, page_size=100_000
     )
+    # Show active participants plus people deactivated during the selected
+    # month. Older inactive profiles remain available in participant history,
+    # but do not clutter this month's attendance sheet.
+    month_prefix = f"{year:04d}-{month:02d}-"
+    people = [
+        person for person in people
+        if person.is_active
+        or (person.deactivated_at and normalize_date_str(person.deactivated_at).startswith(month_prefix))
+    ]
     person_ids = [person.employee_id for person in people]
     submissions = await get_submissions_grouped(person_ids, date_from, date_to)
+
     rows = []
     for person in people:
         grid = compute_employee_grid(
@@ -670,6 +701,7 @@ async def get_attendance_grid(
             "area": person.area,
             "designation": person.designation,
             "is_active": person.is_active,
+            "deactivated_at": person.deactivated_at,
             "attendance": grid,
         })
     return {"month": month, "year": year, "days": days, "rows": rows}
@@ -718,7 +750,7 @@ async def get_attendance(
     attendance_status: str | None = None,
     inactive_only: bool = False,
     include_coordinator_attendance: bool = False,
-    role: Literal["PC", "FS", "LS", "LSS"] | None = None,
+    role: Literal["PC", "TRAINEE", "FS", "LS", "LSS"] | None = None,
     page: int = 1,
     page_size: int = 50,
     admin: AdminUser = Depends(get_current_user),
@@ -740,7 +772,8 @@ async def get_attendance(
     attendance_status = attendance_status or None
     if attendance_status and attendance_status not in {"present", "late", "absent", "flagged"}:
         raise HTTPException(status_code=400, detail="attendance_status must be present, late, absent, or flagged")
-    if (include_coordinator_attendance or role == "PC") and admin.role not in {"super_admin", "manual_team"}:
+    coordinator_role_filter = role in {"PC", "TRAINEE"}
+    if (include_coordinator_attendance or coordinator_role_filter) and admin.role not in {"super_admin", "manual_team"}:
         raise HTTPException(status_code=403, detail="Coordinator attendance is restricted to administrators and manual team")
     records, total = await list_attendance(
         employee_id=employee_id, pc_id=pc_id, verdict=verdict,
@@ -748,7 +781,7 @@ async def get_attendance(
         attendance_status=attendance_status,
         inactive_only=inactive_only,
         include_coordinator_attendance=(
-            (include_coordinator_attendance or role == "PC")
+            (include_coordinator_attendance or coordinator_role_filter)
             and admin.role in {"super_admin", "manual_team"}
         ),
         role=role,
@@ -775,7 +808,7 @@ async def get_attendance(
                     capture = capture.replace(tzinfo=local_tz)
                 capture = capture.astimezone(local_tz)
                 record["check_in_at_ist"] = capture.isoformat()
-                employee = await get_roster_by_employee_id(record["employee_id"]) if record.get("employee_id") and record.get("person_role") != "PC" else None
+                employee = await get_roster_by_employee_id(record["employee_id"]) if record.get("employee_id") and record.get("person_role") not in {"PC", "TRAINEE"} else None
                 if employee:
                     status, _ = check_shift_window(
                         capture, employee.shift_start, employee.shift_end,
@@ -1195,27 +1228,38 @@ async def export_attendance(
             submissions_by_employee.get(person["employee_id"], {}),
             days,
             calendar_codes=calendar_codes,
+            default_present_from=(
+                person.get("attendance_start_date")
+            ),
         )
 
     if include_coordinator_attendance:
         coordinator_submissions = await get_coordinator_attendance_grouped(
             [coordinator["pc_id"] for coordinator in coordinators], date_from, date_to
         )
-        for pc_id, submissions_by_date in coordinator_submissions.items():
-            grids[pc_id] = {
-                day: (
-                    calendar_codes[day]
-                    if day in calendar_codes and submission.get("defaulted") else
-                    submission.get("attendance_code") or (
-                        "P" if submission.get("attendance_status") == "present" else
-                        "A" if submission.get("attendance_status") == "absent" else
-                        calendar_codes.get(day, "—")
-                    )
-                )
-                for day, submission in submissions_by_date.items()
-            }
-            for day, calendar_code in calendar_codes.items():
-                grids[pc_id].setdefault(day, calendar_code)
+        today = datetime.now(ZoneInfo(settings.app_timezone)).date().isoformat()
+        for coordinator in coordinators:
+            pc_id = coordinator["pc_id"]
+            submissions_by_date = coordinator_submissions.get(pc_id, {})
+            coordinator_grid = {}
+            for day in days:
+                deactivated_at = coordinator.get("deactivated_at")
+                if deactivated_at and day > str(deactivated_at)[:10]:
+                    coordinator_grid[day] = "N/A"
+                    continue
+                submission = submissions_by_date.get(day)
+                if submission:
+                    if day in calendar_codes and submission.get("defaulted"):
+                        coordinator_grid[day] = calendar_codes[day]
+                    else:
+                        coordinator_grid[day] = submission.get("attendance_code") or (
+                            "P" if submission.get("attendance_status") == "present" else
+                            "A" if submission.get("attendance_status") == "absent" else
+                            calendar_codes.get(day, "—")
+                        )
+                else:
+                    coordinator_grid[day] = calendar_codes.get(day, "—") if day >= today else "—"
+            grids[pc_id] = coordinator_grid
 
     xlsx_bytes = build_export_workbook(
         coordinators, employees, grids, days,
@@ -1262,10 +1306,10 @@ async def enroll_face(
             status_code=404,
             detail=f"No roster entry found for employee_id: {employee_id}",
         )
-    if roster_entry.role == "PC":
+    if roster_entry.role in {"PC", "TRAINEE"}:
         raise HTTPException(
             status_code=422,
-            detail="Project coordinators are not attendance participants",
+            detail="Project co-ordinators and trainees are not attendance participants",
         )
 
     image_bytes_list = [await photo.read() for photo in photos]

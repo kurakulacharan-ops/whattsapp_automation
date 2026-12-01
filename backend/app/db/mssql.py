@@ -610,7 +610,63 @@ class Collection:
                 )).scalar_one())
         return len(await self._find_documents(query))
 
+    def _targeted_update_filter(self, query: dict) -> tuple[str, dict] | None:
+        """Compile the narrow keys used by PC attendance writes for row-level updates."""
+        if self.name != "submissions":
+            return None
+        allowed_keys = (
+            set(query) == {"_id"}
+            or set(query) == {"employee_id", "attendance_date", "entry_type"}
+        )
+        if not allowed_keys or any(isinstance(value, (dict, list)) for value in query.values()):
+            return None
+        params: dict[str, Any] = {}
+        where = _sql_filter(query, params, self.name)
+        return (where, params) if where is not None else None
+
+    async def _lock_targeted_row(self, connection: Any, query: dict, where: str, params: dict) -> dict | None:
+        """Serialize writes for this key and lock only its matching SQL row/range."""
+        key = json.dumps(query, sort_keys=True, separators=(",", ":"), default=str)
+        resource = "attendance:submissions:" + hashlib.sha256(key.encode()).hexdigest()
+        await connection.execute(
+            text(
+                "EXEC sp_getapplock @Resource=:resource, @LockMode='Exclusive', "
+                "@LockOwner='Transaction', @LockTimeout=10000"
+            ),
+            {"resource": resource},
+        )
+        rows = (await connection.execute(
+            text(
+                f"SELECT [id], [data_json] FROM {self.table} "
+                f"WITH (UPDLOCK, HOLDLOCK) WHERE {where}"
+            ),
+            params,
+        )).all()
+        return _decode(rows[0]) if rows else None
+
     async def update_one(self, query: dict, update: dict, upsert: bool = False) -> UpdateResult:
+        targeted = self._targeted_update_filter(query)
+        if targeted is not None:
+            where, params = targeted
+            async with self.engine.begin() as connection:
+                current = await self._lock_targeted_row(connection, query, where, params)
+                if current is None:
+                    if not upsert:
+                        return UpdateResult()
+                    seed = {key: value for key, value in query.items() if not key.startswith("$")}
+                    current = {"_id": new_record_id(), **seed}
+                    updated = _apply_update(current, update, inserting=True)
+                    await connection.execute(
+                        text(f"INSERT INTO {self.table} ([id], [data_json]) VALUES (:id, :body)"),
+                        {"id": str(updated["_id"]), "body": _encode(updated)},
+                    )
+                    return UpdateResult(upserted_id=updated["_id"])
+                updated = _apply_update(current, update)
+                await connection.execute(
+                    text(f"UPDATE {self.table} SET [data_json]=:body WHERE [id]=:id"),
+                    {"id": str(current["_id"]), "body": _encode(updated)},
+                )
+                return UpdateResult(matched_count=1, modified_count=int(updated != current))
         async with self.engine.begin() as connection:
             await connection.execute(text("EXEC sp_getapplock @Resource=:resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000"),
                                      {"resource": f"attendance:{self.name}"})
@@ -639,6 +695,28 @@ class Collection:
     async def find_one_and_update(
         self, query: dict, update: dict, return_document: Any = False, upsert: bool = False
     ) -> dict | None:
+        targeted = self._targeted_update_filter(query)
+        if targeted is not None:
+            where, params = targeted
+            async with self.engine.begin() as connection:
+                current = await self._lock_targeted_row(connection, query, where, params)
+                if current is None:
+                    if not upsert:
+                        return None
+                    seed = {key: value for key, value in query.items() if not key.startswith("$")}
+                    current = {"_id": new_record_id(), **seed}
+                    updated = _apply_update(current, update, inserting=True)
+                    await connection.execute(
+                        text(f"INSERT INTO {self.table} ([id], [data_json]) VALUES (:id, :body)"),
+                        {"id": str(updated["_id"]), "body": _encode(updated)},
+                    )
+                    return updated
+                updated = _apply_update(current, update)
+                await connection.execute(
+                    text(f"UPDATE {self.table} SET [data_json]=:body WHERE [id]=:id"),
+                    {"id": str(current["_id"]), "body": _encode(updated)},
+                )
+                return updated if bool(return_document) else current
         async with self.engine.begin() as connection:
             await connection.execute(text("EXEC sp_getapplock @Resource=:resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000"),
                                      {"resource": f"attendance:{self.name}"})

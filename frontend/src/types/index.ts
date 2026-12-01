@@ -4,6 +4,7 @@ export interface Coordinator {
   phone_number?: string;
   is_active: boolean;
   deactivated_at: string | null;
+  role?: "PC" | "TRAINEE";
 }
 
 export interface PageMeta {
@@ -30,7 +31,7 @@ export interface Employee {
   name: string;
   is_active: boolean;
   deactivated_at: string | null;
-  role: AttendanceRole;
+  role: AttendanceRole | 'TRAINEE';
   pc_id: string | null;
   parent_employee_id: string | null;
   area: string | null;
@@ -45,17 +46,18 @@ export interface Employee {
 }
 
 export type AttendanceRole = 'PC' | 'FS' | 'LS' | 'LSS';
-export type AttendancePersonRole = AttendanceRole;
+export type AttendancePersonRole = AttendanceRole | 'TRAINEE';
 
 export interface AttendanceGridRow {
   employee_id: string;
   name: string;
-  role: AttendanceRole;
+  role: AttendanceRole | 'TRAINEE';
   pc_id: string | null;
   parent_employee_id: string | null;
   area: string | null;
   designation: string | null;
   is_active: boolean;
+  deactivated_at?: string | null;
   attendance: Record<string, string>;
 }
 

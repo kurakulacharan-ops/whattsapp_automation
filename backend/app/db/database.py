@@ -6,6 +6,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
@@ -114,12 +115,13 @@ class Coordinator(BaseModel):
     phone_number: str | None = None
     is_active: bool = True
     deactivated_at: str | None = None
-    role: Literal["PC"] = "PC"
+    role: Literal["PC", "TRAINEE"] = "PC"
 
 
 class CoordinatorRegistrationRequest(BaseModel):
     name: str
     phone_number: str | None = None
+    role: Literal["PC", "TRAINEE"] = "PC"
 
 
 class CoordinatorUpdateRequest(BaseModel):
@@ -135,6 +137,7 @@ class RosterEntry(BaseModel):
     is_active: bool = True
     deactivated_at: str | None = None
     role: Literal["PC", "FS", "LS", "LSS"] = "FS"
+    attendance_start_date: str | None = None
     pc_id: str | None = None
     parent_employee_id: str | None = None
     area: str | None = None
@@ -243,7 +246,7 @@ async def lookup_roster(phone_number: str) -> RosterEntry | None:
                 name=doc["name"],
                 is_active=doc.get("is_active", True),
                 deactivated_at=doc.get("deactivated_at"),
-                role="PC",
+                role=doc.get("role", "PC"),
                 pc_id=doc["pc_id"],
             )
         logger.warning("No roster entry found for phone number: %s", normalized)
@@ -264,7 +267,7 @@ async def get_roster_by_employee_id(employee_id: str) -> RosterEntry | None:
             name=pc["name"],
             is_active=pc.get("is_active", True),
             deactivated_at=pc.get("deactivated_at"),
-            role="PC",
+            role=pc.get("role", "PC"),
             pc_id=pc["pc_id"],
         )
     return RosterEntry(**doc)
@@ -348,8 +351,45 @@ async def register_coordinator(request: CoordinatorRegistrationRequest) -> Coord
         "name": request.name,
         "phone_number": request.phone_number,
         "is_active": True,
+        "role": request.role,
     }
     await db.coordinators.insert_one(doc)
+    return Coordinator(**doc)
+
+
+async def move_trainee_to_coordinator(employee_id: str) -> Coordinator:
+    """Move an existing standalone trainee out of the roster without changing its ID/history."""
+    db = get_db()
+    trainee = await get_roster_by_employee_id(employee_id)
+    if trainee is None or trainee.role != "TRAINEE":
+        raise ValueError("Only an existing trainee can be moved to the Project Co-ordinators list")
+
+    existing = await db.coordinators.find_one({"pc_id": employee_id})
+    if existing is not None:
+        if existing.get("role") != "TRAINEE":
+            raise ValueError("A different project co-ordinator already uses this ID")
+        await db.roster.delete_one({"employee_id": employee_id})
+        return Coordinator(**existing)
+
+    linked_people = await db.roster.count_documents({
+        "$or": [{"pc_id": employee_id}, {"parent_employee_id": employee_id}],
+    })
+    if linked_people:
+        raise ValueError("This trainee has attendance participants assigned under them; reassign them first")
+
+    doc = {
+        "pc_id": employee_id,
+        "name": trainee.name,
+        "phone_number": trainee.phone_number,
+        "is_active": trainee.is_active,
+        "deactivated_at": trainee.deactivated_at,
+        "role": "TRAINEE",
+    }
+    await db.coordinators.insert_one(doc)
+    deleted = await db.roster.delete_one({"employee_id": employee_id})
+    if deleted.deleted_count != 1:
+        await db.coordinators.delete_one({"pc_id": employee_id, "role": "TRAINEE"})
+        raise ValueError("The trainee record changed while it was being moved; refresh and try again")
     return Coordinator(**doc)
 
 
@@ -365,6 +405,7 @@ async def list_coordinators(
     pc_id: str | None = None,
     is_active: bool | None = None,
     search: str | None = None,
+    role: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[Coordinator], int]:
@@ -373,6 +414,10 @@ async def list_coordinators(
         query["pc_id"] = pc_id
     if is_active is not None:
         query["is_active"] = is_active
+    if role == "PC":
+        query["$and"] = [{"$or": [{"role": "PC"}, {"role": {"$exists": False}}]}]
+    elif role == "TRAINEE":
+        query["role"] = "TRAINEE"
     if search:
         query["$or"] = [
             {"name": {"$regex": search, "$options": "i"}},
@@ -408,7 +453,7 @@ async def update_coordinator(
         current = current or await get_coordinator_by_id(pc_id)
         if current is not None and current.is_active != set_fields["is_active"]:
             if set_fields["is_active"] is False:
-                set_fields["deactivated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                set_fields["deactivated_at"] = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
             else:
                 set_fields["deactivated_at"] = None
 
@@ -465,8 +510,11 @@ async def _validated_hierarchy(
         raise ValueError(f"Unsupported attendance participant role: {role}")
     if not pc_id:
         raise ValueError(f"{role} must be assigned to a project coordinator")
-    if await get_coordinator_by_id(pc_id) is None:
+    coordinator = await get_coordinator_by_id(pc_id)
+    if coordinator is None:
         raise ValueError(f"pc_id {pc_id} does not match any registered coordinator")
+    if coordinator.role != "PC":
+        raise ValueError("Trainees cannot have attendance participants assigned under them")
     return pc_id, None
 
 
@@ -485,6 +533,10 @@ async def register_employee(request: EmployeeRegistrationRequest) -> RosterEntry
         "name": request.name,
         "is_active": True,
         "role": request.role,
+        "attendance_start_date": (
+            datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+            if request.role == "TRAINEE" else None
+        ),
         "pc_id": pc_id,
         "parent_employee_id": parent_employee_id,
         "area": request.area,
@@ -526,6 +578,11 @@ async def update_employee_details(
     ):
         raise ValueError("phone_number is already registered to another attendance participant")
     role = set_fields.get("role", current.role)
+    if role == "TRAINEE" and current.role != "TRAINEE":
+        set_fields.setdefault(
+            "attendance_start_date",
+            datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+        )
     if role != "FS" and ("location_check_enabled" in set_fields or role != current.role):
         set_fields["location_check_enabled"] = True
     for key, default in role_shift_defaults(role).items():
@@ -556,7 +613,7 @@ async def update_employee_details(
     if "is_active" in set_fields:
         if current.is_active != set_fields["is_active"]:
             if set_fields["is_active"] is False:
-                set_fields["deactivated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                set_fields["deactivated_at"] = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
             else:
                 set_fields["deactivated_at"] = None
 
@@ -654,7 +711,7 @@ async def list_attendance_people(
         pc_id=pc_id, role=role, is_active=is_active, search=search,
         page=1, page_size=100_000
     )
-    employees = [person for person in employees if person.role != "PC"]
+    employees = [person for person in employees if person.role not in {"PC", "TRAINEE"}]
     people = employees
     people.sort(key=lambda person: person.name.casefold())
     start = (page - 1) * page_size
@@ -737,7 +794,7 @@ async def list_attendance(
             },
             {
                 "employee_id": {"$in": coordinator_ids},
-                "person_role": "PC",
+                "person_role": {"$in": ["PC", "TRAINEE"]},
                 "entry_type": "coordinator_manual",
             },
         ]
@@ -750,6 +807,11 @@ async def list_attendance(
     if role == "PC":
         query["person_role"] = "PC"
         query["entry_type"] = "coordinator_manual"
+    elif role == "TRAINEE":
+        query.pop("$or", None)
+        query.pop("entry_type", None)
+        query["person_role"] = "TRAINEE"
+        query["employee_id"] = {"$in": coordinator_ids}
     elif role is not None:
         query["person_role"] = role
 
@@ -799,7 +861,18 @@ async def list_attendance(
 
     if inactive_only:
         inactive_people, _ = await list_employees(is_active=False, page=1, page_size=100_000)
-        inactive_ids = {person.employee_id for person in inactive_people}
+        # Keep the inactive view scoped to the period the user selected. This
+        # prevents people who left in an earlier month from being mixed into
+        # the current month's inactive attendance view.
+        window_start = normalize_date_str(date_from) if date_from else None
+        window_end = normalize_date_str(date_to) if date_to else None
+        inactive_ids = {
+            person.employee_id
+            for person in inactive_people
+            if person.deactivated_at
+            and (window_start is None or normalize_date_str(person.deactivated_at) >= window_start)
+            and (window_end is None or normalize_date_str(person.deactivated_at) <= window_end)
+        }
         current_ids = query.get("employee_id")
         if isinstance(current_ids, dict) and "$in" in current_ids:
             inactive_ids.intersection_update(current_ids["$in"])
@@ -851,7 +924,9 @@ async def list_attendance(
             doc["attendance_date"] for doc in all_records if doc.get("attendance_date")
         })
         if employee_ids and attendance_dates:
-            # Keep SQL Server parameters bounded for month-sized attendance lists.
+            # Use compact IN filters instead of one OR clause per submission.
+            # The previous query used two SQL parameters per row and could
+            # exceed SQL Server's 2,100-parameter limit on month-sized lists.
             async for override in db.attendance_overrides.find({
                 "employee_id": {"$in": employee_ids},
                 "attendance_date": {"$in": attendance_dates},
@@ -903,7 +978,7 @@ async def list_coordinator_attendance(
     search: str | None = None, page: int = 1, page_size: int = 25,
 ) -> tuple[list[dict], int]:
     db = get_db()
-    query: dict = {"person_role": "PC", "entry_type": "coordinator_manual"}
+    query: dict = {"person_role": {"$in": ["PC", "TRAINEE"]}, "entry_type": "coordinator_manual"}
     if pc_id:
         query["employee_id"] = pc_id
     if attendance_status not in {None, "present", "absent", "week_off", "holiday"}:
@@ -1000,7 +1075,7 @@ def _coordinator_attendance_fields(
     }[attendance_code]
     return {
         "employee_id": coordinator.pc_id, "employee_name": coordinator.name,
-        "person_role": "PC", "pc_id": coordinator.pc_id, "attendance_date": date,
+        "person_role": coordinator.role, "pc_id": coordinator.pc_id, "attendance_date": date,
         "area": None,
         "attendance_status": attendance_status,
         "attendance_code": attendance_code, "verdict": "verified",
@@ -1257,7 +1332,7 @@ async def get_coordinator_attendance_grouped(
     norm_to = normalize_date_str(date_to)
     cursor = db.submissions.find({
         "employee_id": {"$in": coordinator_ids},
-        "person_role": "PC",
+        "person_role": {"$in": ["PC", "TRAINEE"]},
         "entry_type": "coordinator_manual",
         "attendance_date": {"$gte": norm_from, "$lte": norm_to},
     })
@@ -1276,8 +1351,8 @@ async def create_manual_attendance(
     roster_entry = await get_roster_by_employee_id(employee_id)
     if roster_entry is None:
         raise ValueError(f"No employee found with employee_id: {employee_id}")
-    if roster_entry.role == "PC":
-        raise ValueError("Project coordinators are not attendance participants")
+    if roster_entry.role in {"PC", "TRAINEE"}:
+        raise ValueError("Project co-ordinators and trainees use coordinator attendance")
 
     norm_date = normalize_date_str(date)
     if await has_submission_today(
@@ -1333,8 +1408,8 @@ async def save_attendance_override(
     person = await get_roster_by_employee_id(employee_id)
     if person is None:
         raise ValueError(f"No attendance participant found with ID: {employee_id}")
-    if person.role == "PC":
-        raise ValueError("Project coordinators are not attendance participants")
+    if person.role in {"PC", "TRAINEE"}:
+        raise ValueError("Project co-ordinators and trainees use coordinator attendance")
 
     norm_date = normalize_date_str(attendance_date)
     now = datetime.now(timezone.utc).isoformat()

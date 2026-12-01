@@ -4,7 +4,7 @@ Performs verification inside the Redis worker, enforces a single submission
 per calendar day in IST, validates the GPS photo timestamp, and logs flag reasons.
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -32,6 +32,7 @@ from app.services.whatsapp_reply import build_submission_reply
 
 logger = logging.getLogger("ingestion")
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
+PHOTO_RECEIVED_CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 def _get_today_ist() -> str:
@@ -46,6 +47,24 @@ def _exif_date_mismatch(overlay: OverlayData) -> str | None:
     overlay_date = overlay.timestamp.astimezone(INDIA_TZ).date()
     exif_date = overlay.exif_timestamp.date()
     return exif_date.isoformat() if overlay_date != exif_date else None
+
+
+def _photo_after_received(photo_timestamp: datetime | None, received_at_utc: str | None) -> bool:
+    """Detect a photo capture clock that is materially later than message receipt."""
+    if photo_timestamp is None or not received_at_utc:
+        return False
+    try:
+        received = datetime.fromisoformat(str(received_at_utc).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return False
+    # The webhook field is explicitly UTC; OCR timestamps are normally timezone-aware IST.
+    if received.tzinfo is None:
+        received = received.replace(tzinfo=timezone.utc)
+    if photo_timestamp.tzinfo is None:
+        photo_timestamp = photo_timestamp.replace(tzinfo=INDIA_TZ)
+    return photo_timestamp.astimezone(timezone.utc) > (
+        received.astimezone(timezone.utc) + PHOTO_RECEIVED_CLOCK_TOLERANCE
+    )
 
 
 def _duplicate_date_issue(photo_date: str | None, past_submission: dict) -> str | None:
@@ -171,9 +190,9 @@ async def process_attendance_submission(
     roster_entry = await lookup_roster(sender_phone)
     if roster_entry is None:
         issues.append("unregistered_phone_number")
-    elif roster_entry.role == "PC":
+    elif roster_entry.role in {"PC", "TRAINEE"}:
         logger.info(
-            "Ignoring attendance image from project coordinator %s event=%s",
+            "Ignoring attendance image from non-participant coordinator/trainee %s event=%s",
             roster_entry.employee_id,
             event_id,
         )
@@ -264,6 +283,13 @@ async def process_attendance_submission(
             sender_phone,
             photo_date,
             exif_date,
+        )
+
+    if _photo_after_received(overlay.timestamp, msg.received_at_utc):
+        issues.append("photo_timestamp_after_received")
+        logger.warning(
+            "Photo capture timestamp is later than WhatsApp receipt time for %s",
+            sender_phone,
         )
 
     new_hash = compute_image_hash(image_bytes)

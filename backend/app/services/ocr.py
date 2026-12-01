@@ -38,9 +38,10 @@ logger = logging.getLogger("ocr")
 
 LAT_LONG_PATTERN = re.compile(
     r"(?:Lat(?:itude)?|अक्षांश)\s*[:：]?\s*([+\-]?[0-9][0-9.,: \t]*[0-9])"
-    r"[.,:+\-]*\s*(?:°|Â°|[\"'])?\s+"
-    r"(?:Long(?:itude)?|रेखांश)\s*[:：]?\s*([+\-]?[0-9][0-9.,: \t]*[0-9])"
-    r"[.,:]*(?:°|Â°|[\"'])?",
+    r"[.,:+\-]*\s*(?:°|Â°|[\"'])?\s*(?:[NS]\s*)?"
+    r"[\s\S]{0,160}?"
+    r"(?:Long(?:itude)?|Lng|रेखांश)\s*[:：]?\s*([+\-]?[0-9][0-9.,: \t]*[0-9])"
+    r"[.,:]*(?:°|Â°|[\"'])?\s*[EW]?",
     re.IGNORECASE,
 )
 DATETIME_PATTERN = re.compile(
@@ -82,7 +83,7 @@ def _parse_overlay_timestamp(text: str) -> datetime | None:
         normalized_meridiem = meridiem_map.get(meridiem, meridiem)
         normalized_time = (
             f"{time_str} {normalized_meridiem}"
-            if normalized_meridiem and int(time_str[:2]) <= 12
+            if normalized_meridiem and int(time_str.split(":", 1)[0]) <= 12
             else time_str
         )
         timezone = datetime.strptime(tz_offset, "%z").tzinfo if tz_offset else INDIA_TIMEZONE

@@ -240,7 +240,7 @@ class CoordinatorDetailsWorkbookTests(unittest.TestCase):
 
         self.assertEqual(
             [sheet.cell(1, column).value for column in range(1, 7)],
-            ["S.No", "ID", "Name", "Mobile Number", "Status", "Participant Areas"],
+            ["S.No", "ID", "Name", "Phone", "Status", "Participant Areas"],
         )
         self.assertEqual(
             [sheet.cell(2, column).value for column in range(1, 7)],
@@ -352,13 +352,75 @@ class MultilingualOcrTests(unittest.TestCase):
         )
         with patch(
             "app.services.ocr.pytesseract.image_to_string",
-            side_effect=["", crop_text],
+            side_effect=["", crop_text, crop_text],
         ):
             result = extract_overlay_data(self._image_bytes())
 
         self.assertEqual(result.latitude, 18.6307)
         self.assertEqual(result.longitude, 73.286878)
         self.assertEqual(result.timestamp.isoformat(), "2026-10-21T07:32:00+05:30")
+        self.assertTrue(result.extraction_complete)
+
+    def test_third_ocr_pass_resolves_a_single_misread_date(self):
+        full_text = "Lat 18.5204 Long 73.8567\nThursday, 19/11/2026 07:33 AM"
+        crop_text = "Lat 18.5204 Long 73.8567\nThursday, 12/11/2026 07:33 AM"
+        with patch(
+            "app.services.ocr.pytesseract.image_to_string",
+            side_effect=[full_text, crop_text, crop_text],
+        ):
+            result = extract_overlay_data(self._image_bytes())
+
+        self.assertEqual(result.timestamp.isoformat(), "2026-11-12T07:33:00+05:30")
+        self.assertTrue(result.extraction_complete)
+
+    def test_gps_camera_lite_time_before_written_month_date(self):
+        from app.services.ocr import _parse_overlay_timestamp
+
+        parsed = _parse_overlay_timestamp("09:10 AM | 12 November 2026 Thursday")
+        self.assertEqual(parsed.isoformat(), "2026-11-12T09:10:00+05:30")
+
+    def test_separate_local_time_and_abbreviated_month_date(self):
+        from app.services.ocr import _parse_overlay_timestamp
+
+        parsed = _parse_overlay_timestamp("Local 07:31:52 AM\nGMT 02:01:52 AM\nThu, 12 Nov 2026")
+        self.assertEqual(parsed.isoformat(), "2026-11-12T07:31:52+05:30")
+
+    def test_two_digit_year_date(self):
+        from app.services.ocr import _parse_overlay_timestamp
+
+        parsed = _parse_overlay_timestamp("07:14 AM 12/11/26")
+        self.assertEqual(parsed.isoformat(), "2026-11-12T07:14:00+05:30")
+
+    def test_single_digit_hour_and_gps_camera_lng_cardinals(self):
+        from app.services.ocr import _parse_overlay_timestamp
+
+        parsed = _parse_overlay_timestamp("Tue, 7:35 AM\n01 Dec, 2026")
+        self.assertEqual(parsed.isoformat(), "2026-12-01T07:35:00+05:30")
+
+        text = (
+            "Lat: 17.643081° N, Lng: 75.885954° E\n"
+            "01-12-26 07:25 AM"
+        )
+        with patch("app.services.ocr.pytesseract.image_to_string", return_value=text):
+            result = extract_overlay_data(self._image_bytes())
+
+        self.assertEqual(result.latitude, 17.643081)
+        self.assertEqual(result.longitude, 75.885954)
+        self.assertEqual(result.timestamp.isoformat(), "2026-12-01T07:25:00+05:30")
+        self.assertTrue(result.extraction_complete)
+
+    def test_gps_map_overlay_coordinates_can_be_separated_by_address_text(self):
+        text = (
+            "Lat 21.148288° Nagar Colony, Nagpur, MH, India, 440023\n"
+            "Long 799307° Report: Work Progress\n"
+            "01 Dec, 2026 7:35 AM"
+        )
+        with patch("app.services.ocr.pytesseract.image_to_string", return_value=text):
+            result = extract_overlay_data(self._image_bytes())
+
+        self.assertEqual(result.latitude, 21.148288)
+        self.assertEqual(result.longitude, 79.9307)
+        self.assertEqual(result.timestamp.isoformat(), "2026-12-01T07:35:00+05:30")
         self.assertTrue(result.extraction_complete)
 
 
@@ -485,10 +547,9 @@ class AttendanceExportTests(unittest.TestCase):
         self.assertEqual(workbook["Project Coordinators"]["F2"].value, 1)
         attendance = workbook["Local supervisors"]
         self.assertEqual(attendance["A2"].value, 1)
-        self.assertEqual(attendance["E2"].value, "Not Assigned")
-        self.assertEqual(attendance["F2"].value, "Coordinator (PC001)")
-        self.assertEqual(attendance["H2"].value, "P")
-        self.assertEqual(attendance["I2"].value, '=COUNTIF(H2:H2,"P")+COUNTIF(H2:H2,"L")+COUNTIF(H2:H2,"M")')
+        self.assertEqual(attendance["E2"].value, "Coordinator (PC001)")
+        self.assertEqual(attendance["G2"].value, "P")
+        self.assertEqual(attendance["H2"].value, '=COUNTIF(G2:G2,"P")+COUNTIF(G2:G2,"L")+COUNTIF(G2:G2,"M")')
 
     def test_participant_details_workbook_contains_roster_only_columns_and_total(self):
         workbook_bytes = build_participant_details_workbook(
@@ -515,12 +576,12 @@ class AttendanceExportTests(unittest.TestCase):
         sheet = workbook["Participant Details"]
 
         self.assertEqual(
-            [sheet.cell(1, column).value for column in range(1, 10)],
-            ["S.No", "ID", "Name", "Mobile Number", "Department", "Reports To", "Area", "Designation", "Status"],
+            [sheet.cell(1, column).value for column in range(1, 9)],
+            ["S.No", "ID", "Name", "Department", "Reports To", "Area", "Designation", "Status"],
         )
         self.assertEqual(
-            [sheet.cell(2, column).value for column in range(1, 10)],
-            [1, "EMP001", "Charan", "Not Assigned", "FS", "Naveen", "Asthi", "Field Supervisor", "Active"],
+            [sheet.cell(2, column).value for column in range(1, 9)],
+            [1, "EMP001", "Charan", "FS", "Naveen", "Asthi", "Field Supervisor", "Active"],
         )
         self.assertEqual(sheet["A3"].value, 2)
         self.assertEqual(sheet["B3"].value, "EMP002")
@@ -568,6 +629,5 @@ class ParticipantDetailsExportEndpointTests(unittest.IsolatedAsyncioTestCase):
         )
         workbook = load_workbook(BytesIO(response.body), data_only=True)
         self.assertEqual(workbook.sheetnames, ["Participant Details"])
-        self.assertEqual(workbook.active["D2"].value, "911234567890")
-        self.assertEqual(workbook.active["F2"].value, "Naveen")
+        self.assertEqual(workbook.active["E2"].value, "Naveen")
         self.assertNotIn("Summary", workbook.sheetnames)

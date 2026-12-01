@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { initializeCoordinatorAttendanceDefaults, listCoordinatorAttendance, saveCoordinatorAttendance } from '../api/attendance';
 import { listCoordinators } from '../api/coordinators';
 import type { AttendanceRecord, Coordinator } from '../types';
+import { EmptyRow, Notice, PageHeader, Pager, SkeletonRows, TableFooter } from '../components/ui';
 
 const today = () => {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -9,6 +10,7 @@ const today = () => {
 };
 
 type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'range';
+type CoordinatorRoleFilter = '' | 'PC' | 'TRAINEE';
 type CoordinatorAttendanceRow = {
   coordinator: Coordinator;
   attendanceDate: string;
@@ -19,6 +21,10 @@ function shiftDate(date: string, days: number) {
   const shifted = new Date(`${date}T00:00:00Z`);
   shifted.setUTCDate(shifted.getUTCDate() + days);
   return shifted.toISOString().slice(0, 10);
+}
+
+function isRangeRequest(from: string, to: string) {
+  return Boolean(from || to);
 }
 
 function rangeForPreset(preset: Exclude<DatePreset, 'range'>, currentDate: string): [string, string] {
@@ -39,6 +45,7 @@ export function CoordinatorAttendancePage() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [pcId, setPcId] = useState('');
+  const [roleFilter, setRoleFilter] = useState<CoordinatorRoleFilter>('');
   const [date, setDate] = useState(today);
   const [datePreset, setDatePreset] = useState<DatePreset>('today');
   const [filterStatus, setFilterStatus] = useState('');
@@ -75,10 +82,10 @@ export function CoordinatorAttendancePage() {
   }
 
   useEffect(() => {
-    listCoordinators({ page_size: 1000, is_active: true })
+    listCoordinators({ page_size: 1000, is_active: true, role: roleFilter || undefined })
       .then((result) => { setCoordinators(result.coordinators); })
       .catch(() => setError('Could not load project coordinators.'));
-  }, []);
+  }, [roleFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -90,7 +97,8 @@ export function CoordinatorAttendancePage() {
       const result = await listCoordinatorAttendance({
         date_from: dateFrom || date, date_to: dateTo || date, pc_id: pcId || undefined,
         attendance_status: (filterStatus || undefined) as 'present' | 'absent' | 'week_off' | 'holiday' | undefined,
-        search: search || undefined, page, page_size: pageSize,
+        search: search || undefined, page: isRangeRequest(dateFrom, dateTo) ? 1 : page,
+        page_size: isRangeRequest(dateFrom, dateTo) ? 500 : pageSize,
       });
       setRecords(result.records);
       setTotal(result.total);
@@ -140,7 +148,8 @@ export function CoordinatorAttendancePage() {
   }
 
   const currentPageCoordinators = coordinators.filter((item) =>
-    (!pcId || item.pc_id === pcId)
+    (!roleFilter || item.role === roleFilter)
+    && (!pcId || item.pc_id === pcId)
     && (!search.trim() || `${item.name} ${item.pc_id}`.toLowerCase().includes(search.trim().toLowerCase()))
   );
   const matchingCoordinatorIds = [...new Set(records.map((record) => record.employee_id))];
@@ -149,10 +158,18 @@ export function CoordinatorAttendancePage() {
     (isDateRange ? total : filterStatus ? matchingCoordinatorIds.length : currentPageCoordinators.length) / pageSize
   ));
   const visibleRows: CoordinatorAttendanceRow[] = isDateRange
-    ? records.flatMap((record) => {
-      const coordinator = coordinators.find((item) => item.pc_id === record.employee_id);
-      return coordinator ? [{ coordinator, saved: record, attendanceDate: record.attendance_date ?? date }] : [];
-    })
+    ? (() => {
+      const from = dateFrom || date;
+      const to = dateTo || date;
+      const rangeDates: string[] = [];
+      for (let current = from; current <= to && rangeDates.length < 400; current = shiftDate(current, 1)) rangeDates.push(current);
+      const rangePeople = currentPageCoordinators;
+      return rangeDates.flatMap((day) => rangePeople.map((coordinator) => ({
+        coordinator,
+        saved: records.find((record) => record.employee_id === coordinator.pc_id && record.attendance_date === day),
+        attendanceDate: day,
+      })));
+    })()
     : (filterStatus
       ? matchingCoordinatorIds.map((id) => coordinators.find((item) => item.pc_id === id)).filter((item): item is Coordinator => !!item)
       : currentPageCoordinators.slice((page - 1) * pageSize, page * pageSize)
@@ -163,49 +180,72 @@ export function CoordinatorAttendancePage() {
     }));
 
   return <section>
-    <div className="flex flex-wrap justify-between items-start gap-3 mb-5">
-      <div><h1 className="text-lg font-medium" style={{ color: 'var(--color-ink)' }}>Project Coordinator Attendance</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--color-ink-muted)' }}>Today defaults to Present on working days and follows the holiday/week-off calendar on closed days. Admin and manual team can change any status. Coordinator attendance does not use photo, check-in, or shift times.</p></div>
-      <div className="flex flex-wrap items-center gap-2 text-sm" style={{ color: 'var(--color-ink-muted)' }}>
-        <label>Period <select aria-label="Attendance date range preset" value={datePreset} onChange={(event) => selectDatePreset(event.target.value as DatePreset)} className="ml-2 rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}>
-          <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This week</option><option value="month">This month</option><option value="range">Custom range</option>
-        </select></label>
-        {datePreset === 'today' || datePreset === 'yesterday' ? (
-          <label>Date <input type="date" value={date} onChange={(event) => { setDatePreset('range'); setDateFrom(event.target.value); setDateTo(event.target.value); setDate(event.target.value); }} className="ml-2 rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }} /></label>
-        ) : (
-          <><span>From</span><input aria-label="From date" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }} /><span>to</span><input aria-label="To date" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }} /></>
-        )}
-      </div>
+    <PageHeader
+      title="Project Co-ordinator and Trainee Attendance"
+      description="Project Co-ordinators and standalone trainees default to Present on working days and follow the holiday/week-off calendar on closed days. Admin and manual team can edit attendance. This does not use photos, check-ins, or shift times."
+    />
+    <div className="card mb-4 flex flex-wrap items-center gap-2 p-3">
+      <select aria-label="Attendance date range preset" value={datePreset} onChange={(event) => selectDatePreset(event.target.value as DatePreset)} className="field">
+        <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This week</option><option value="month">This month</option><option value="range">Custom range</option>
+      </select>
+      {datePreset === 'today' || datePreset === 'yesterday' ? (
+        <input aria-label="Date" type="date" value={date} onChange={(event) => { setDatePreset('range'); setDateFrom(event.target.value); setDateTo(event.target.value); setDate(event.target.value); }} className="field" />
+      ) : (
+        <>
+          <input aria-label="From date" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="field" />
+          <span className="text-sm" style={{ color: 'var(--color-ink-faint)' }}>to</span>
+          <input aria-label="To date" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="field" />
+        </>
+      )}
+      <select aria-label="Coordinator" value={pcId} onChange={(event) => setPcId(event.target.value)} className="field"><option value="">All co-ordinators and trainees</option>{coordinators.map((item) => <option key={item.pc_id} value={item.pc_id}>{item.role === 'TRAINEE' ? `${item.name} (Trainee)` : item.name}</option>)}</select>
+      <select aria-label="Filter PC role" value={roleFilter} onChange={(event) => { setRoleFilter(event.target.value as CoordinatorRoleFilter); setPcId(''); }} className="field"><option value="">All roles</option><option value="PC">Project Co-ordinator (PC)</option><option value="TRAINEE">Trainee</option></select>
+      <select aria-label="Status" value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)} className="field"><option value="">All statuses</option><option value="present">Present</option><option value="absent">Absent</option><option value="week_off">Week-off</option><option value="holiday">Holiday</option></select>
+      <input aria-label="Search coordinator" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search coordinator…" className="field ml-auto w-56" />
     </div>
-    <div className="flex flex-wrap gap-2 mb-4">
-      <select value={pcId} onChange={(event) => setPcId(event.target.value)} className="rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}><option value="">All coordinators</option>{coordinators.map((item) => <option key={item.pc_id} value={item.pc_id}>{item.name}</option>)}</select>
-      <select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)} className="rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}><option value="">All statuses</option><option value="present">Present</option><option value="absent">Absent</option><option value="week_off">Week-off</option><option value="holiday">Holiday</option></select>
-      <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search coordinator…" className="rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }} />
-      <label className="ml-auto text-sm" style={{ color: 'var(--color-ink-muted)' }}>Show <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}>{[5, 10, 20, 25, 50, 100].map((size) => <option key={size}>{size}</option>)}</select></label>
+    {error && <Notice tone="error">{error}</Notice>}
+    {notice && <Notice tone="ok">{notice}</Notice>}
+    <div className="card overflow-hidden">
+      <div className="table-wrap"><table className="data-table">
+        <thead><tr>{['ID', 'Project Co-ordinator / Trainee', 'Attendance date', 'Attendance', 'Reason / note', 'Action'].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead>
+        <tbody>
+          {loading && visibleRows.length === 0 && <SkeletonRows cols={6} />}
+          {visibleRows.map(({ coordinator, saved, attendanceDate }) => {
+            const rowKey = `${coordinator.pc_id}:${attendanceDate}`;
+            const value = statuses[rowKey] ?? (saved?.attendance_code as 'P' | 'A' | 'WO' | 'H' | undefined) ?? '';
+            const reason = reasons[rowKey] ?? saved?.reason ?? '';
+            return <tr key={rowKey}>
+              <td style={{ color: 'var(--color-ink-muted)' }}>{coordinator.pc_id}</td>
+              <td className="font-bold">{coordinator.role === 'TRAINEE' ? `${coordinator.name} (Trainee)` : coordinator.name}</td>
+              <td style={{ color: 'var(--color-ink-muted)' }}>{saved?.attendance_date ?? attendanceDate}</td>
+              <td>
+                <select
+                  aria-label={`Attendance for ${coordinator.name} on ${attendanceDate}`}
+                  value={value}
+                  onChange={(event) => setStatuses((current) => ({ ...current, [rowKey]: event.target.value as 'P' | 'A' | 'WO' | 'H' }))}
+                  className="field font-bold"
+                  style={value === 'P' ? { background: '#c6efce', color: '#1f6b24', borderColor: '#a8dfb2' } : value === 'A' ? { background: '#ffc7ce', color: '#a61e2b', borderColor: '#f5a3ad' } : value === 'WO' ? { background: '#dcdfe4', color: '#4b5563', borderColor: '#c3c8d0' } : value === 'H' ? { background: '#d9ead3', color: '#3d6b2f', borderColor: '#bcd8b1' } : undefined}
+                >
+                  <option value="">Select status</option><option value="P">Present</option><option value="A">Absent</option><option value="WO">Week-off</option><option value="H">Holiday</option>
+                </select>
+              </td>
+              <td><details>
+                <summary className="cursor-pointer select-none text-xs font-semibold" style={{ color: 'var(--color-accent)' }}>
+                  {reason.trim() ? 'View / edit note' : 'Add note'}
+                </summary>
+                <input value={reason} onChange={(event) => setReasons((current) => ({ ...current, [rowKey]: event.target.value }))} placeholder="Optional" aria-label={`Reason for ${coordinator.name} on ${attendanceDate}`} className="field mt-2 w-full" />
+              </details></td>
+              <td><button disabled={!value || saving === rowKey} onClick={() => void save(coordinator, attendanceDate, saved)} className="btn btn-primary btn-sm">{saving === rowKey ? 'Saving…' : saved ? 'Update' : 'Save'}</button></td>
+            </tr>;
+          })}
+          {!loading && visibleRows.length === 0 && <EmptyRow cols={6}>No project co-ordinator or trainee records for this date/filter.</EmptyRow>}
+        </tbody>
+      </table></div>
+      <TableFooter>
+        <span>
+          Show <select aria-label="Rows per page" value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="field mx-1.5 !min-h-0 !py-0.5">{[5, 10, 20, 25, 50, 100].map((size) => <option key={size}>{size}</option>)}</select> per page
+        </span>
+        {pages > 1 && <Pager page={page} pages={pages} onPage={setPage} />}
+      </TableFooter>
     </div>
-    {error && <p role="alert" className="mb-3 text-sm" style={{ color: 'var(--color-absent)' }}>{error}</p>}
-    {notice && <p role="status" className="mb-3 text-sm" style={{ color: 'var(--color-present)' }}>{notice}</p>}
-    <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--color-border)' }}><table className="w-full text-sm">
-      <thead style={{ background: 'var(--color-surface-sunken)' }}><tr>{['ID', 'Project Co-ordinator', 'Attendance date', 'Attendance', 'Reason / note', 'Action'].map((heading) => <th key={heading} className="px-3 py-2.5 text-left text-xs font-medium" style={{ color: 'var(--color-ink-muted)' }}>{heading}</th>)}</tr></thead>
-      <tbody>{visibleRows.map(({ coordinator, saved, attendanceDate }) => {
-        const rowKey = `${coordinator.pc_id}:${attendanceDate}`;
-        const value = statuses[rowKey] ?? (saved?.attendance_code as 'P' | 'A' | 'WO' | 'H' | undefined) ?? '';
-        const reason = reasons[rowKey] ?? saved?.reason ?? '';
-        return <tr key={rowKey} className="border-t" style={{ borderColor: 'var(--color-border-subtle)' }}>
-          <td className="px-3 py-2.5">{coordinator.pc_id}</td><td className="px-3 py-2.5">{coordinator.name}</td>
-          <td className="px-3 py-2.5">{saved?.attendance_date ?? attendanceDate}</td>
-          <td className="px-3 py-2.5"><select aria-label={`Attendance for ${coordinator.name} on ${attendanceDate}`} value={value} onChange={(event) => setStatuses((current) => ({ ...current, [rowKey]: event.target.value as 'P' | 'A' | 'WO' | 'H' }))} className="rounded-md border px-2 py-1.5" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}><option value="">Select status</option><option value="P">Present</option><option value="A">Absent</option><option value="WO">Week-off</option><option value="H">Holiday</option></select></td>
-          <td className="px-3 py-2.5"><details>
-            <summary className="cursor-pointer select-none text-xs" style={{ color: 'var(--color-accent)' }}>
-              {reason.trim() ? 'View / edit note' : 'Add note'}
-            </summary>
-            <input value={reason} onChange={(event) => setReasons((current) => ({ ...current, [rowKey]: event.target.value }))} placeholder="Optional" aria-label={`Reason for ${coordinator.name} on ${attendanceDate}`} className="mt-2 w-full rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }} />
-          </details></td>
-          <td className="px-3 py-2.5"><button disabled={!value || saving === rowKey} onClick={() => void save(coordinator, attendanceDate, saved)} className="rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50" style={{ background: 'var(--color-accent)' }}>{saving === rowKey ? 'Saving…' : saved ? 'Update' : 'Save'}</button></td>
-        </tr>;
-      })}
-      {!loading && visibleRows.length === 0 && <tr><td colSpan={6} className="px-3 py-8 text-center" style={{ color: 'var(--color-ink-muted)' }}>No coordinator records for this date/filter.</td></tr>}</tbody>
-    </table>{loading && <p className="p-3 text-sm" style={{ color: 'var(--color-ink-muted)' }}>Loading…</p>}
-    {pages > 1 && <div className="flex justify-between px-3 py-2.5 text-xs" style={{ color: 'var(--color-ink-muted)' }}><span>Page {page} of {pages}</span><div className="flex gap-2"><button disabled={page <= 1} onClick={() => setPage((current) => current - 1)} className="rounded border px-2 py-1 disabled:opacity-40">Previous</button><button disabled={page >= pages} onClick={() => setPage((current) => current + 1)} className="rounded border px-2 py-1 disabled:opacity-40">Next</button></div></div>}</div>
   </section>;
 }

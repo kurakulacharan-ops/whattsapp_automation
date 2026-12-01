@@ -109,12 +109,11 @@ export function ManualEntryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
-        className="w-full max-w-md rounded-lg border p-6 shadow-xl"
-        style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-raised)' }}
+        className="modal w-full max-w-md p-6"
       >
-        <h2 className="text-base font-medium mb-1" style={{ color: 'var(--color-ink)' }}>
+        <h2 className="text-lg font-extrabold mb-1" style={{ color: 'var(--color-ink)' }}>
           Log manual entry
         </h2>
         <p className="text-sm mb-4" style={{ color: 'var(--color-ink-muted)' }}>
@@ -122,7 +121,7 @@ export function ManualEntryModal({
           geofence, face and shift checks entirely and is marked Present directly.
         </p>
 
-        <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+        <label className="field-label">
           Attendance participant
         </label>
         {selectedEmployee ? (
@@ -179,7 +178,7 @@ export function ManualEntryModal({
           </div>
         )}
 
-        <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>Date</label>
+        <label className="field-label">Date</label>
         <input
           type="date"
           value={date}
@@ -198,7 +197,7 @@ export function ManualEntryModal({
             <p className="text-sm font-medium mb-3" style={{ color: 'var(--color-ink)' }}>
               Change the saved status instead
             </p>
-            <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+            <label className="field-label">
               Attendance status
             </label>
             <select
@@ -211,7 +210,7 @@ export function ManualEntryModal({
                 <option key={value} value={value}>{label}</option>
               ))}
             </select>
-            <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+            <label className="field-label">
               Reason for change (optional)
             </label>
             <textarea
@@ -224,7 +223,7 @@ export function ManualEntryModal({
           </div>
         ) : (
           <>
-            <label className="block text-xs mb-1" style={{ color: 'var(--color-ink-muted)' }}>
+            <label className="field-label">
               Reason *
             </label>
             <textarea
@@ -247,8 +246,7 @@ export function ManualEntryModal({
         <div className="flex gap-2 justify-end">
           <button
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md text-sm"
-            style={{ color: 'var(--color-ink-muted)' }}
+            className="btn btn-ghost"
           >
             Cancel
           </button>
@@ -256,8 +254,7 @@ export function ManualEntryModal({
             <button
               onClick={() => void handleStatusChange()}
               disabled={savingStatus}
-              className="px-3 py-1.5 rounded-md text-sm font-medium disabled:opacity-50"
-              style={{ background: 'var(--color-accent)', color: 'white' }}
+              className="btn btn-primary"
             >
               {savingStatus ? 'Saving…' : 'Save status'}
             </button>
@@ -265,8 +262,7 @@ export function ManualEntryModal({
             <button
               onClick={() => void handleSubmit()}
               disabled={!selectedEmployee || !reason.trim() || submitting}
-              className="px-3 py-1.5 rounded-md text-sm font-medium disabled:opacity-50"
-              style={{ background: 'var(--color-accent)', color: 'white' }}
+              className="btn btn-primary"
             >
               {submitting ? 'Saving…' : 'Log entry'}
             </button>

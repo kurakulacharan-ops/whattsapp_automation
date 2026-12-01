@@ -105,7 +105,9 @@ def build_reply_message(
             "⚠️ Your attendance photo could not be verified. Reason: Face enrollment is incomplete.\n"
             "⚠️ तुमचा उपस्थितीचा फोटो पडताळता आला नाही. कारण: चेहरा नोंदणी पूर्ण नाही."
         )
-    if any(issue.startswith(("date_mismatch", "exif_date_mismatch", "possible_date_edit")) for issue in issues):
+    if "photo_timestamp_after_received" in issues:
+        reason = "Photo time is later than message received time"
+    elif any(issue.startswith(("date_mismatch", "exif_date_mismatch", "possible_date_edit")) for issue in issues):
         reason = "Photo date mismatch"
     elif any("duplicate" in issue for issue in issues):
         reason = "Duplicate or reused photo"
@@ -128,6 +130,7 @@ def build_reply_message(
         reason = "Photo details need review"
     mr_reasons = {
         "Photo date mismatch": "फोटोवरील तारीख जुळत नाही",
+        "Photo time is later than message received time": "फोटोवरील वेळ संदेश मिळाल्यानंतरची दिसत आहे",
         "Duplicate or reused photo": "डुप्लिकेट किंवा पुन्हा वापरलेला फोटो",
         "Outside assigned range/city or location could not be verified": "नेमून दिलेल्या क्षेत्राबाहेर आहात किंवा ठिकाण पडताळता आले नाही",
         "Face verification failed": "चेहरा पडताळता आला नाही",
